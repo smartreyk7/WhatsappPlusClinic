@@ -1,0 +1,105 @@
+// Tiny templating + event delegation helpers (no framework).
+
+class Raw {
+  constructor(s) {
+    this.s = s;
+  }
+  toString() {
+    return this.s;
+  }
+}
+
+/** Mark a string as trusted HTML so `html` does not escape it. */
+export const raw = (s) => new Raw(String(s));
+
+export const esc = (v) =>
+  String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const part = (v) => {
+  if (v == null || v === false || v === true) return '';
+  if (v instanceof Raw) return v.s;
+  if (Array.isArray(v)) return v.map(part).join('');
+  return esc(v);
+};
+
+/** Tagged template that escapes every interpolated value unless it is `raw`/`html`. */
+export function html(strings, ...values) {
+  let out = strings[0];
+  for (let i = 0; i < values.length; i++) out += part(values[i]) + strings[i + 1];
+  return new Raw(out);
+}
+
+export const $ = (sel, root = document) => root.querySelector(sel);
+export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+export function setHTML(el, content) {
+  if (el) el.innerHTML = part(content);
+  return el;
+}
+
+/** Re-render while keeping what the user typed and where the caret was. */
+export function keepInputs(root, render) {
+  const sel = 'input[name], textarea[name], select[name], [data-persist]';
+  const key = (el) =>
+    [el.form?.id || '', el.name || el.dataset.persist, el.type === 'radio' || el.type === 'checkbox' ? el.value : ''].join('|');
+  const saved = new Map(
+    $$(sel, root).map((el) => [
+      key(el),
+      { value: el.value, checked: el.checked, focus: document.activeElement === el, start: el.selectionStart, end: el.selectionEnd },
+    ]),
+  );
+  render();
+  let focus = null;
+  for (const el of $$(sel, root)) {
+    const s = saved.get(key(el));
+    if (!s) continue;
+    if (el.type === 'checkbox' || el.type === 'radio') el.checked = s.checked;
+    else if (el.type !== 'file') el.value = s.value;
+    if (s.focus) focus = [el, s];
+  }
+  if (focus) {
+    const [el, s] = focus;
+    el.focus();
+    try {
+      if (s.start != null) el.setSelectionRange(s.start, s.end);
+    } catch {
+      /* not a text field */
+    }
+  }
+}
+
+// ---- Delegated events -------------------------------------------------------
+// Elements declare handlers by name: data-action (click), data-input, data-change,
+// data-submit (forms) and data-keydown. Modules register names with `on()`.
+const ATTR = { click: 'action', input: 'input', change: 'change', submit: 'submit', keydown: 'keydown' };
+const registry = Object.fromEntries(Object.keys(ATTR).map((t) => [t, new Map()]));
+
+export function on(map, type = 'click') {
+  const reg = registry[type];
+  for (const [name, fn] of Object.entries(map)) reg.set(name, fn);
+  return () => {
+    for (const [name, fn] of Object.entries(map)) if (reg.get(name) === fn) reg.delete(name);
+  };
+}
+
+/** Register several event types at once: { click: {...}, change: {...} } */
+export function onAll(handlers = {}) {
+  const offs = Object.entries(handlers).map(([type, map]) => on(map, type));
+  return () => offs.forEach((off) => off());
+}
+
+for (const [type, attr] of Object.entries(ATTR)) {
+  document.addEventListener(
+    type,
+    (e) => {
+      const el = e.target instanceof Element ? e.target.closest(`[data-${attr}]`) : null;
+      if (!el) return;
+      const fn = registry[type].get(el.dataset[attr]);
+      if (!fn) return;
+      if (type === 'submit') e.preventDefault();
+      if (type === 'click' && el.tagName === 'A' && el.getAttribute('href') === '#') e.preventDefault();
+      fn(el, e);
+    },
+    type === 'submit',
+  );
+}

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WhatsappPlus+</title>
+    <meta name="description" content="Clinic CRM for WhatsApp: inbox, patients, schedule, reminders and broadcasts." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400..800&display=swap" />
+    <link rel="stylesheet" href="/src/styles/main.css" />
+    <script>
+      // Apply saved appearance before first paint to avoid a theme flash.
+      try {
+        var p = JSON.parse(localStorage.getItem('wpp:prefs') || '{}');
+        var dark = p.theme === 'dark' || (p.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        if (p.accent) document.documentElement.dataset.accent = p.accent;
+        if (p.density) document.documentElement.dataset.density = p.density;
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="overlay-root"></div>
+    <div id="toast-root" aria-live="polite"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
