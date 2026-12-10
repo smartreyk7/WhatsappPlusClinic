@@ -4,7 +4,7 @@ import { db, update } from '../core/store.js';
 import { now } from '../core/clock.js';
 import { time, date, shortDay, pct, plural, num, DAY } from '../core/format.js';
 import { audience, audienceLabel } from '../core/select.js';
-import { sendBroadcast, templateById, uid } from '../core/ops.js';
+import { sendBroadcast, sendBlock, templateById, uid } from '../core/ops.js';
 import { pill, empty, stat, templateBody } from '../core/ui.js';
 import { TEMPLATE_CATEGORY, TEMPLATE_STATUS, BROADCAST_STATUS } from '../data/defs.js';
 import { setHeader } from '../ui/shell.js';
@@ -187,10 +187,13 @@ export default {
         },
         'cmp-send': async (el) => {
           const b = findBc(el.dataset.id);
+          const why = sendBlock();
+          if (why) return toast(why, { tone: 'warn' });
           const n = audience(b.audience).ids.length;
           const yes = await confirmDialog({ title: `Send “${b.name}” now?`, text: `It goes to ${plural(n, 'patient')} who opted in to WhatsApp. This can't be undone.`, confirm: `Send to ${n}` });
           if (!yes) return;
-          sendBroadcast(b.id);
+          // The broadcast may have gone out (e.g. its schedule came due) while the dialog was open.
+          if (!sendBroadcast(b.id)) return toast(`“${b.name}” has already been sent or can't be sent right now.`, { tone: 'warn' });
           toast(`Sending “${b.name}”…`);
         },
         'cmp-edit': (el) => newBroadcast({ editId: el.dataset.id }),

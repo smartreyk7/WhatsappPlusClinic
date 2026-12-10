@@ -14,6 +14,26 @@ export function initStore() {
   state = load() || seed();
   state.rev = (state.rev || 0) + 1;
   save();
+
+  // Another tab saved: adopt its data instead of overwriting it with our stale copy.
+  window.addEventListener('storage', (e) => {
+    if (e.storageArea !== localStorage || e.key !== KEY || e.newValue == null) return;
+    const next = load();
+    if (!next) return;
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    state = next;
+    subs.forEach((fn) => fn(state));
+  });
+  // Don't lose the last 300 ms of changes when the tab is closed or reloaded.
+  const flush = () => {
+    if (!saveTimer) return;
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    save();
+  };
+  window.addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flush());
 }
 
 export const db = () => state;
@@ -42,6 +62,7 @@ export function reset() {
 export const exportJSON = () => JSON.stringify(state, null, 2);
 
 function save() {
+  saveTimer = 0;
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
   } catch {

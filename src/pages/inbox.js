@@ -21,7 +21,7 @@ import {
   medianReplyMins,
   unreadTotal,
 } from '../core/select.js';
-import { sendMessage, addConvNote, markRead, patchConversation } from '../core/ops.js';
+import { sendMessage, sendBlock, addConvNote, markRead, patchConversation } from '../core/ops.js';
 import { avatar, pill, empty, consentPill, tagPills, labelPills, ticks } from '../core/ui.js';
 import { LABELS } from '../data/defs.js';
 import { BRAND } from '../config.js';
@@ -339,6 +339,10 @@ export default {
       const input = root.querySelector('.composer__input');
       const text = input?.value.trim();
       if (!c || !text) return;
+      if (mode !== 'note') {
+        const why = sendBlock();
+        if (why) return toast(why, { tone: 'warn' }); // keep what was typed
+      }
       if (c.unread) markRead(c.id);
       if (mode === 'note') addConvNote(c.id, text);
       else sendMessage(c.id, { text });

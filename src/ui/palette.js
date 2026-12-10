@@ -59,6 +59,9 @@ function results(q) {
 
 export function openPalette() {
   if (document.querySelector('.palette')) return;
+  // A centred modal is already open: opening the same dialog again from here would
+  // duplicate its form ids and handlers. Drawers are fine to search over.
+  if (document.querySelector('.overlay:not(.overlay--drawer):not(.overlay--palette)')) return;
   let items = [];
   let active = 0;
   const m = openModal({

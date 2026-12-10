@@ -20,7 +20,7 @@ import {
   waitingOnUs,
   isOpen,
 } from '../core/select.js';
-import { setApptStatus, pendingReminders, sendReminders } from '../core/ops.js';
+import { setApptStatus, pendingReminders, sendReminders, sendBlock } from '../core/ops.js';
 import { pill, avatar, empty, stat, labelPills } from '../core/ui.js';
 import { REMINDER_STATE } from '../data/defs.js';
 import { popIn } from '../core/anim.js';
@@ -70,6 +70,8 @@ export default {
     const off = on({
       'today-new': () => newAppointment(),
       'today-send': () => {
+        const why = sendBlock('reminder');
+        if (why) return toast(why, { tone: 'warn' });
         const n = sendReminders(nextWorkingDay(now()));
         if (n) toast(`Sending ${plural(n, 'reminder')} on WhatsApp. Replies will show up here.`);
       },

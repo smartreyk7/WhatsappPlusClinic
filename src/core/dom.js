@@ -74,11 +74,23 @@ export function keepInputs(root, render) {
 const ATTR = { click: 'action', input: 'input', change: 'change', submit: 'submit', keydown: 'keydown' };
 const registry = Object.fromEntries(Object.keys(ATTR).map((t) => [t, new Map()]));
 
+// Each name keeps a stack of handlers: the newest wins, and when it is removed the
+// previous one (e.g. from a modal still open underneath) becomes active again.
 export function on(map, type = 'click') {
   const reg = registry[type];
-  for (const [name, fn] of Object.entries(map)) reg.set(name, fn);
+  for (const [name, fn] of Object.entries(map)) {
+    const stack = reg.get(name);
+    if (stack) stack.push(fn);
+    else reg.set(name, [fn]);
+  }
   return () => {
-    for (const [name, fn] of Object.entries(map)) if (reg.get(name) === fn) reg.delete(name);
+    for (const [name, fn] of Object.entries(map)) {
+      const stack = reg.get(name);
+      if (!stack) continue;
+      const i = stack.lastIndexOf(fn);
+      if (i >= 0) stack.splice(i, 1);
+      if (!stack.length) reg.delete(name);
+    }
   };
 }
 
@@ -94,9 +106,11 @@ for (const [type, attr] of Object.entries(ATTR)) {
     (e) => {
       const el = e.target instanceof Element ? e.target.closest(`[data-${attr}]`) : null;
       if (!el) return;
-      const fn = registry[type].get(el.dataset[attr]);
-      if (!fn) return;
+      // Never let a form with a data-submit name fall through to a native GET submit.
       if (type === 'submit') e.preventDefault();
+      const stack = registry[type].get(el.dataset[attr]);
+      const fn = stack?.[stack.length - 1];
+      if (!fn) return;
       if (type === 'click' && el.tagName === 'A' && el.getAttribute('href') === '#') e.preventDefault();
       fn(el, e);
     },

@@ -2,19 +2,40 @@ import { html, setHTML, onAll } from '../core/dom.js';
 import { icon } from '../core/icons.js';
 import { db } from '../core/store.js';
 import { now } from '../core/clock.js';
-import { time, longDay, shortDay, dayKey, fromDayKey, atTime, startOfDay, addDays, sameDay, minutesOfDay, pct, plural } from '../core/format.js';
+import { time, longDay, shortDay, dayKey, fromDayKey, atTime, startOfDay, addDays, sameDay, minutesOfDay, parseHHMM, pct, plural } from '../core/format.js';
 import { apptsOn, patient, fullName, hoursFor, capacityMins, isOpen, nextWorkingDay } from '../core/select.js';
-import { pendingReminders, sendReminders } from '../core/ops.js';
+import { pendingReminders, sendReminders, sendBlock } from '../core/ops.js';
 import { avatar, empty, stat } from '../core/ui.js';
 import { STATUS } from '../data/defs.js';
 import { setHeader } from '../ui/shell.js';
 import { toast } from '../ui/toast.js';
 import { newAppointment, apptDrawer } from '../ui/forms.js';
 
-const START_H = 8;
-const END_H = 18;
 const PX = 1.5; // pixels per minute
-const HEIGHT = (END_H - START_H) * 60 * PX;
+// Visible hours of the day grid: at least 08:00–18:00, widened in setBounds() to cover
+// the clinic's opening hours and any visit on the day, so nothing is drawn off the grid.
+let START_H = 8;
+let END_H = 18;
+let HEIGHT = (END_H - START_H) * 60 * PX;
+
+function setBounds(visits) {
+  let lo = 8 * 60;
+  let hi = 18 * 60;
+  for (const h of db().clinic.hours) {
+    if (h.closed) continue;
+    const o = parseHHMM(h.open);
+    const c = parseHHMM(h.close);
+    lo = Math.min(lo, o.h * 60 + o.m);
+    hi = Math.max(hi, c.h * 60 + c.m);
+  }
+  for (const a of visits) {
+    lo = Math.min(lo, minutesOfDay(a.start));
+    hi = Math.max(hi, Math.min(24 * 60, minutesOfDay(a.start) + a.dur));
+  }
+  START_H = Math.max(0, Math.floor(lo / 60));
+  END_H = Math.min(24, Math.ceil(hi / 60));
+  HEIGHT = (END_H - START_H) * 60 * PX;
+}
 
 let day = null;
 let view = 'day';
@@ -22,7 +43,7 @@ let showCancelled = false;
 const hidden = new Set();
 
 const y = (t) => ((minutesOfDay(t) - START_H * 60) * PX).toFixed(1);
-const hourLabel = (h) => (h === 12 ? '12 PM' : h > 12 ? `${h - 12} PM` : `${h} AM`);
+const hourLabel = (h) => (h === 0 ? '12 AM' : h === 12 ? '12 PM' : h > 12 ? `${h - 12} PM` : `${h} AM`);
 const mondayOf = (t) => {
   const dow = new Date(t).getDay();
   return addDays(startOfDay(t), dow === 0 ? -6 : 1 - dow);
@@ -122,6 +143,7 @@ export default {
       const cols = db().clinicians.filter((c) => !hidden.has(c.id));
       if (!cols.length) return empty('No clinicians selected', 'Turn at least one clinician back on above.', 'users');
       const list = apptsOn(day).filter((a) => showCancelled || a.status !== 'cancelled');
+      setBounds(list);
       const hours = Array.from({ length: END_H - START_H }, (_, i) => START_H + i);
       const showNow = sameDay(day, t) && minutesOfDay(t) >= START_H * 60 && minutesOfDay(t) <= END_H * 60;
 
@@ -224,6 +246,8 @@ export default {
       click: {
         'sch-new': () => newAppointment(),
         'sch-remind': () => {
+          const why = sendBlock('reminder');
+          if (why) return toast(why, { tone: 'warn' });
           const n = sendReminders(nextWorkingDay(now()));
           if (n) toast(`Sending ${plural(n, 'reminder')} on WhatsApp`);
         },

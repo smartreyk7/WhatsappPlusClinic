@@ -10,7 +10,14 @@ initClock();
 initStore();
 startRouter(renderShell(document.getElementById('app')));
 
-// Scheduled broadcasts go out once their time arrives.
+// Scheduled broadcasts go out once their time arrives. Only one open tab runs the
+// scheduler (the one holding the lock), so a due broadcast is not sent from every tab.
+let leader = !navigator.locks;
+navigator.locks?.request('wpp:scheduler', () => {
+  leader = true;
+  return new Promise(() => {}); // hold until this tab closes; another tab then takes over
+});
 setInterval(() => {
-  for (const b of db().broadcasts) if (b.status === 'scheduled' && b.scheduledAt <= now()) sendBroadcast(b.id);
+  // sendBroadcast does nothing while WhatsApp is disconnected; the broadcast stays scheduled.
+  if (leader) for (const b of db().broadcasts) if (b.status === 'scheduled' && b.scheduledAt <= now()) sendBroadcast(b.id);
 }, 30_000);

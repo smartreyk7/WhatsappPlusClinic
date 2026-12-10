@@ -1,7 +1,7 @@
 // Write operations. Each returns enough to undo where the UI offers it.
 import { db, update } from './store.js';
 import { now } from './clock.js';
-import { patient, clinician, conversationFor, nextVisit, apptsOn, audience } from './select.js';
+import { patient, clinician, conversationFor, nextVisit, apptsOn, audience, OPEN_STATUSES } from './select.js';
 import { longDay, shortDay, time, slug, MIN } from './format.js';
 
 let counter = 0;
@@ -40,6 +40,14 @@ function simulateDelivery(convId, msgId) {
   setTimeout(() => queueTick(convId, msgId, 'read'), 3200 + Math.random() * 5000);
 }
 
+/** Why nothing can be sent on WhatsApp right now, or null when sending is allowed. */
+export function sendBlock(kind = 'message') {
+  const s = db();
+  if (!s.whatsapp.connected) return 'WhatsApp is disconnected. Connect a number in Settings first.';
+  if (kind === 'reminder' && !s.reminders.enabled) return 'Reminders are turned off in Settings.';
+  return null;
+}
+
 // ---- Conversations ------------------------------------------------------------
 export function ensureConversation(pid) {
   const existing = conversationFor(pid);
@@ -52,6 +60,7 @@ export function ensureConversation(pid) {
 }
 
 export function sendMessage(convId, { text, template = null, buttons = null, auto = false } = {}) {
+  if (sendBlock()) return null;
   const id = uid('m');
   update((s) => {
     const c = find(s.conversations, convId);
@@ -118,12 +127,18 @@ export function templateVars(tpl, p, appt = null) {
   return (tpl.params || []).map((k) => values[k] ?? '');
 }
 
-export function sendTemplateTo(pids, tpl, override = null) {
+/**
+ * Send a template to each patient. `override` replaces all variables (single recipient);
+ * `shared` supplies values for the 'custom' variables, by position, for every recipient.
+ */
+export function sendTemplateTo(pids, tpl, override = null, shared = null) {
+  if (sendBlock()) return 0;
   const created = [];
+  const varsFor = (pid) => override || templateVars(tpl, patient(pid)).map((v, i) => (tpl.params?.[i] === 'custom' && shared?.[i]) || v);
   update((s) => {
     for (const pid of pids) {
       const c = s.conversations.find((x) => x.patientId === pid) || newConversation(s, pid, s.meta.userId);
-      const m = { id: uid('m'), dir: 'out', text: fillTemplate(tpl, override || templateVars(tpl, patient(pid))), at: now(), status: 'sent', authorId: s.meta.userId, template: tpl.name };
+      const m = { id: uid('m'), dir: 'out', text: fillTemplate(tpl, varsFor(pid)), at: now(), status: 'sent', authorId: s.meta.userId, template: tpl.name };
       if (tpl.buttons?.length) m.buttons = [...tpl.buttons];
       c.messages.push(m);
       c.status = 'open';
@@ -158,11 +173,20 @@ export function conflicts({ clinicianId, start, dur, ignoreId = null }) {
   );
 }
 
+/** The appointment that now holds this one's slot, if restoring it would double-book the clinician. */
+export function restoreConflict(id) {
+  const a = find(db().appointments, id);
+  if (!a) return null;
+  return conflicts({ clinicianId: a.clinicianId, start: a.start, dur: a.dur, ignoreId: id })[0] || null;
+}
+
 export function setApptStatus(id, status) {
   let prev = null;
   update((s) => {
     const a = find(s.appointments, id);
     if (!a) return;
+    // Bringing back a cancelled / no-show visit must not double-book the clinician.
+    if ((a.status === 'cancelled' || a.status === 'no_show') && OPEN_STATUSES.has(status) && restoreConflict(id)) return;
     prev = { status: a.status, arrivedAt: a.arrivedAt, calledAt: a.calledAt, finishedAt: a.finishedAt };
     a.status = status;
     const t = now();
@@ -173,10 +197,13 @@ export function setApptStatus(id, status) {
     }
     if (status === 'done') a.finishedAt = t;
   });
+  if (!prev) return null; // nothing changed
   return () =>
     update((s) => {
       const a = find(s.appointments, id);
-      if (a && prev) Object.assign(a, prev);
+      if (!a) return;
+      if ((a.status === 'cancelled' || a.status === 'no_show') && OPEN_STATUSES.has(prev.status) && restoreConflict(id)) return;
+      Object.assign(a, prev);
     });
 }
 
@@ -188,9 +215,16 @@ export function saveAppointment(data, editId = null) {
       if (!a) return;
       prev = structuredClone(a);
       Object.assign(a, data);
-      if (prev.start !== data.start || prev.clinicianId !== data.clinicianId) {
+      const moved = prev.start !== data.start;
+      if (moved || prev.clinicianId !== data.clinicianId) {
         a.reminder = null;
         if (a.status === 'confirmed') a.status = 'booked';
+      }
+      // A visit moved to a new time starts over: it is not waiting or in the room any more.
+      if (moved && (a.status === 'arrived' || a.status === 'in_consult')) {
+        a.status = 'booked';
+        delete a.arrivedAt;
+        delete a.calledAt;
       }
     });
     return {
@@ -255,6 +289,7 @@ function flushReminders() {
 
 /** Send reminders for one day's appointments; statuses then update over the next few seconds. */
 export function sendReminders(day) {
+  if (sendBlock('reminder')) return 0;
   const ids = pendingReminders(day).map((a) => a.id);
   if (!ids.length) return 0;
   const t = now();
@@ -276,9 +311,10 @@ export function sendReminders(day) {
 }
 
 // ---- Broadcasts -------------------------------------------------------------------
+/** Send a draft or scheduled broadcast. Returns false if it was not sent (already out, missing or WhatsApp disconnected). */
 export function sendBroadcast(id) {
   const b = find(db().broadcasts, id);
-  if (!b) return;
+  if (!b || (b.status !== 'draft' && b.status !== 'scheduled') || sendBlock()) return false;
   const n = audience(b.audience).ids.length;
   update((s) => {
     const x = find(s.broadcasts, id);
@@ -288,13 +324,14 @@ export function sendBroadcast(id) {
   setTimeout(() => {
     update((s) => {
       const x = find(s.broadcasts, id);
-      if (!x) return;
+      if (!x || x.status !== 'sending') return;
       x.status = 'sent';
       x.sentAt = now();
       x.stats = { sent: n, delivered: Math.round(n * 0.96), read: Math.round(n * 0.41), replied: Math.round(n * 0.03), booked: Math.round(n * 0.01) };
       s.notifications.unshift({ id: uid('n'), at: now(), text: `Broadcast "${x.name}" went out to ${n} patients`, href: '#/campaigns', read: false, ico: 'megaphone', tone: 'green' });
     });
   }, 2600);
+  return true;
 }
 
 // ---- Patients ---------------------------------------------------------------------

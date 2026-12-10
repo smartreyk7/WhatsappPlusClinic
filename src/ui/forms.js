@@ -7,6 +7,8 @@ import { time, shortDay, dayKey, fromDayKey, hhmm, parseHHMM, atTime, startOfDay
 import { patient, clinician, fullName, hoursFor, nextFree, nextWorkingDay, audience, audienceOptions, OPEN_STATUSES } from '../core/select.js';
 import {
   conflicts,
+  restoreConflict,
+  sendBlock,
   saveAppointment,
   ensureConversation,
   sendTemplateTo,
@@ -177,6 +179,8 @@ export function newAppointment(prefill = {}) {
     const box = m.el.querySelector('[data-slot="slots"]');
     const hintEl = m.el.querySelector('[data-slot="slots-hint"]');
     if (!F.date.value) {
+      F.time.value = ''; // don't keep a time that belongs to a date that is no longer chosen
+      setHTML(hintEl, '');
       setHTML(box, html`<p class="muted small">Pick a date first.</p>`);
       return;
     }
@@ -216,9 +220,15 @@ export function newAppointment(prefill = {}) {
     const F = form.elements;
     const p = edit ? pat : resolvePatient(F.patient.value);
     if (!p) return err('Choose a patient from the list.');
+    if (!F.date.value) return err('Pick a date.');
     if (!F.time.value) return err('Pick a free time.');
     const { h, m: mm } = parseHHMM(F.time.value);
     const start = atTime(fromDayKey(F.date.value), h, mm);
+    // The time must be one of the bookable slots: in the future and inside opening hours.
+    if (!slotsFor(fromDayKey(F.date.value), F.clinicianId.value, Number(F.dur.value))?.some((x) => x.st === start && x.free)) {
+      renderSlots();
+      return err('That time isn’t available. Pick one of the free times.');
+    }
     const data = {
       patientId: p.id,
       clinicianId: F.clinicianId.value,
@@ -236,8 +246,11 @@ export function newAppointment(prefill = {}) {
     if (F.notify.checked && p.consent === 'opted_in') {
       const tpl = templateByName('appointment_booked');
       if (tpl) {
-        sendTemplateTo([p.id], tpl, templateVars(tpl, p, data));
-        extra = ' · confirmation sent on WhatsApp';
+        if (sendBlock()) extra = ' · no confirmation sent, WhatsApp is disconnected';
+        else {
+          sendTemplateTo([p.id], tpl, templateVars(tpl, p, data));
+          extra = ' · confirmation sent on WhatsApp';
+        }
       }
     }
     m.close();
@@ -383,11 +396,25 @@ export function sendTemplateModal(pids, preset = null) {
     toast(recipients.length === 1 ? `${recipients[0].first} hasn't opted in to WhatsApp messages` : 'None of these patients opted in to WhatsApp', { tone: 'warn' });
     return;
   }
+  const blocked = sendBlock();
+  if (blocked) {
+    toast(blocked, { tone: 'warn' });
+    return;
+  }
   const skipped = recipients.length - ok.length;
   const tpls = db().templates.filter((t) => t.status === 'approved' && t.category !== 'authentication');
+  if (!tpls.length) {
+    toast('No approved templates yet. Submit one for review first.', { tone: 'warn' });
+    return;
+  }
   let tpl = tpls.find((t) => t.name === preset) || tpls[0];
   const single = ok.length === 1 ? ok[0] : null;
   let vars = single ? templateVars(tpl, single) : [];
+  // With several recipients only the free-text ('custom') details are typed once and shared;
+  // names, dates and so on are filled in per patient.
+  let shared = [];
+  const isCustom = (i) => tpl.params?.[i] === 'custom';
+  const missing = () => (tpl.params || []).some((_, i) => (single ? !String(vars[i] ?? '').trim() : isCustom(i) && !String(shared[i] ?? '').trim()));
 
   const m = openModal({
     title: 'Send a WhatsApp template',
@@ -402,6 +429,7 @@ export function sendTemplateModal(pids, preset = null) {
           <div class="banner banner--${skipped ? 'amber' : 'green'}">${icon(skipped ? 'alert' : 'users', 16)} ${
             single ? `To ${fullName(single)} · ${single.phone}` : `${ok.length} recipients`
           }${skipped ? ` · ${skipped} skipped (no WhatsApp consent)` : ''}</div>
+          <p class="field__error" data-slot="error"></p>
         </div>
         <div class="col"><span class="field__label">Preview</span><div class="wa-preview" data-slot="preview"></div></div>
       </div>
@@ -412,43 +440,51 @@ export function sendTemplateModal(pids, preset = null) {
         'tplsend-tpl': (el) => {
           tpl = tpls.find((t) => t.id === el.value);
           vars = single ? templateVars(tpl, single) : [];
+          shared = [];
+          err('');
           paintVars();
           paintPreview();
         },
       },
       input: {
         'tplsend-var': (el) => {
-          vars[Number(el.dataset.i)] = el.value;
+          (single ? vars : shared)[Number(el.dataset.i)] = el.value;
+          err('');
           paintPreview();
         },
       },
       submit: {
         'tplsend-go': () => {
+          if (missing()) return err('Fill in every detail before sending, so no {{ }} placeholders reach patients.');
           const n = sendTemplateTo(
             ok.map((p) => p.id),
             tpl,
             single ? vars : null,
+            single ? null : shared,
           );
+          if (!n) return err(sendBlock() || 'Nothing was sent.');
           m.close();
           toast(`${tpl.name} sent to ${n === 1 ? single.first : `${n} patients`}`);
         },
       },
     },
   });
+  const err = errorSetter(m);
   function paintVars() {
     const box = m.el.querySelector('[data-slot="vars"]');
-    if (!single) return setHTML(box, html`<p class="muted small">Details like names and dates are filled in for each patient.</p>`);
-    if (!tpl.params?.length) return setHTML(box, '');
+    const fields = (tpl.params || []).map((k, i) => [k, i]).filter(([, i]) => single || isCustom(i));
+    if (!fields.length) return setHTML(box, single ? '' : html`<p class="muted small">Details like names and dates are filled in for each patient.</p>`);
+    const val = (i) => (single ? vars : shared)[i] || '';
     setHTML(
       box,
-      html`<div class="form-grid">${tpl.params.map(
-        (k, i) =>
-          html`<div class="field"><label class="field__label" for="tplsend-v${i}">{{${i + 1}}} · ${PARAM_LABELS[k] || k}</label><input class="input" id="tplsend-v${i}" value="${vars[i] || ''}" data-input="tplsend-var" data-i="${i}" /></div>`,
+      html`${single ? '' : html`<p class="muted small" style="margin-bottom:8px">Names and dates are filled in for each patient. Add the details that are the same for everyone.</p>`}<div class="form-grid">${fields.map(
+        ([k, i]) =>
+          html`<div class="field"><label class="field__label" for="tplsend-v${i}">{{${i + 1}}} · ${PARAM_LABELS[k] || k}</label><input class="input" id="tplsend-v${i}" value="${val(i)}" data-input="tplsend-var" data-i="${i}" /></div>`,
       )}</div>`,
     );
   }
   function paintPreview() {
-    const v = single ? vars : templateVars(tpl, ok[0]);
+    const v = single ? vars : templateVars(tpl, ok[0]).map((x, i) => (isCustom(i) && shared[i]) || x);
     setHTML(m.el.querySelector('[data-slot="preview"]'), bubble(fillTemplate(tpl, v), tpl.buttons));
   }
   paintVars();
@@ -582,10 +618,12 @@ export function newBroadcast(prefill = {}) {
             m.close();
             toast(`“${d.name}” scheduled for ${shortDay(d.scheduledAt)} at ${time(d.scheduledAt)}`);
           } else {
+            const why = sendBlock();
+            if (why) return err(why);
             const id = upsert({ ...d, status: 'draft', scheduledAt: null });
             m.close();
-            sendBroadcast(id);
-            toast(`Sending “${d.name}”…`);
+            if (sendBroadcast(id)) toast(`Sending “${d.name}”…`);
+            else toast(`“${d.name}” couldn't be sent right now.`, { tone: 'warn' });
           }
         },
       },
@@ -596,6 +634,9 @@ export function newBroadcast(prefill = {}) {
 
   function collect(draft) {
     const F = form.elements;
+    // It may have been sent (e.g. its schedule came due) while this dialog was open.
+    const cur = edit && db().broadcasts.find((b) => b.id === edit.id);
+    if (edit && (!cur || (cur.status !== 'draft' && cur.status !== 'scheduled'))) return err('This broadcast has already gone out, so it can’t be changed.') || null;
     const name = F.name.value.trim();
     if (!name) return err('Give the broadcast a name.') || null;
     const tpl = templateById(F.templateId.value);
@@ -717,6 +758,15 @@ export function apptDrawer(id) {
     handlers: {
       click: {
         'dr-status': (el) => {
+          if (el.dataset.s === 'booked') {
+            // Restore: the slot may have been given to someone else since it was freed.
+            const a = find();
+            const clash = restoreConflict(id);
+            if (a && clash) {
+              toast(`${clinician(a.clinicianId)?.short} already has ${fullName(patient(clash.patientId))} at ${time(a.start)}. Book a new time instead.`, { tone: 'warn' });
+              return;
+            }
+          }
           const undo = setApptStatus(id, el.dataset.s);
           toast(`Marked as ${STATUS[el.dataset.s].label.toLowerCase()}`, { undo });
         },
