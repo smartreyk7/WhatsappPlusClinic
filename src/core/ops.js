@@ -134,6 +134,8 @@ export function patchConversation(convId, patch) {
 export const templateById = (id) => db().templates.find((t) => t.id === id);
 export const templateByName = (name) => db().templates.find((t) => t.name === name);
 export const fillTemplate = (tpl, vars) => tpl.body.replace(/\{\{(\d+)\}\}/g, (_, i) => vars[Number(i) - 1] || `{{${i}}}`);
+/** The whole message a patient receives: optional header, body, optional footer. */
+export const templateText = (tpl, vars) => [tpl.header, fillTemplate(tpl, vars), tpl.footer].filter(Boolean).join('\n\n');
 
 /** Default values for a template's variables for one patient (and optionally a specific visit). */
 export function templateVars(tpl, p, appt = null) {
@@ -163,7 +165,7 @@ export function sendTemplateTo(pids, tpl, override = null, shared = null) {
   update((s) => {
     for (const pid of pids) {
       const c = s.conversations.find((x) => x.patientId === pid) || newConversation(s, pid, s.meta.userId);
-      const m = { id: uid('m'), dir: 'out', text: fillTemplate(tpl, varsFor(pid)), at: now(), status: 'sent', authorId: s.meta.userId, template: tpl.name };
+      const m = { id: uid('m'), dir: 'out', text: templateText(tpl, varsFor(pid)), at: now(), status: 'sent', authorId: s.meta.userId, template: tpl.name };
       if (tpl.buttons?.length) m.buttons = [...tpl.buttons];
       c.messages.push(m);
       c.status = 'open';
@@ -180,19 +182,55 @@ export function submitTemplate(tpl) {
   const id = uid('t');
   update((s) => {
     s.templates.unshift({ id, status: 'pending', updatedAt: now(), ...tpl });
-    logActivity(s, { ico: 'template', text: 'submitted {p} for approval', p: tpl.name, href: '#/campaigns' });
+    logActivity(s, { ico: 'template', text: 'submitted {p} for approval', p: tpl.name, href: '#/campaigns/templates' });
   });
-  // Simulated review by Meta.
+  reviewLater(id);
+  return id;
+}
+
+/** Send a changed template (usually a rejected one) back to Meta. */
+export function resubmitTemplate(id, data) {
+  update((s) => {
+    const t = find(s.templates, id);
+    if (!t) return;
+    Object.assign(t, data, { status: 'pending', reason: null, updatedAt: now() });
+    logActivity(s, { ico: 'template', text: 'resubmitted {p} for approval', p: t.name, href: '#/campaigns/templates' });
+  });
+  reviewLater(id);
+}
+
+/** Simulated review by Meta: a pending template is approved a few seconds later. */
+function reviewLater(id) {
   setTimeout(() => {
     update((s) => {
       const t = find(s.templates, id);
       if (!t || t.status !== 'pending') return;
       t.status = 'approved';
       t.updatedAt = now();
-      s.notifications.unshift({ id: uid('n'), at: now(), text: `Template ${t.name} was approved and can be used now`, href: '#/campaigns', read: false, ico: 'template', tone: 'green' });
+      s.notifications.unshift({ id: uid('n'), at: now(), text: `Template ${t.name} was approved and can be used now`, href: '#/campaigns/templates', read: false, ico: 'template', tone: 'green' });
     });
   }, 7000);
-  return id;
+}
+
+/** Why a template can't be deleted, or ''. */
+export function templateInUse(id) {
+  const s = db();
+  if (s.reminders.templateId === id) return 'This template is used for reminders. Pick another one in Settings first.';
+  if (s.reminders.missed?.enabled && s.templates.find((t) => t.id === id)?.name === 'missed_appointment')
+    return 'The missed-appointment message uses this template. Turn it off in Settings > Reminders first.';
+  if (s.broadcasts.some((b) => b.templateId === id && b.status !== 'sent')) return 'A draft or scheduled broadcast uses this template.';
+  return '';
+}
+
+/** Delete a template; returns undo. */
+export function deleteTemplate(id) {
+  let gone = null;
+  let at = -1;
+  update((s) => {
+    at = s.templates.findIndex((t) => t.id === id);
+    if (at >= 0) [gone] = s.templates.splice(at, 1);
+  });
+  return gone ? () => update((s) => s.templates.splice(Math.min(at, s.templates.length), 0, gone)) : null;
 }
 
 // ---- Appointments -------------------------------------------------------------
@@ -231,6 +269,7 @@ export function setApptStatus(id, status) {
     if (lg) logged = logActivity(s, { ico: lg[0], text: lg[1], p: pname(s, a.patientId), href: `#/patients/${a.patientId}` });
   });
   if (!prev) return null; // nothing changed
+  if (status === 'no_show' && prev.status !== 'no_show') queueMissedMessage(id);
   return () =>
     update((s) => {
       const a = find(s.appointments, id);
@@ -327,6 +366,69 @@ function flushReminders() {
   });
 }
 
+// Simulated outcome of one reminder: what the patient ends up doing with it.
+function playReminder(id, final) {
+  const steps = final === 'failed' ? ['failed'] : ['delivered', ...(final === 'delivered' ? [] : ['read']), ...(final === 'confirmed' || final === 'reschedule' ? [final] : [])];
+  let at = 500;
+  for (const st of steps) {
+    at += 700 + Math.random() * 2600;
+    setTimeout(() => queueReminder(id, st), at);
+  }
+}
+const pickOutcome = (odds) => {
+  let r = Math.random();
+  for (const [state, p] of odds) if ((r -= p) < 0) return state;
+  return odds[odds.length - 1][0];
+};
+
+/** Visits on `day` still to come whose reminder went out but which nobody has confirmed. */
+export const nudgeable = (day, t = now()) =>
+  apptsOn(day).filter(
+    (a) => a.status === 'booked' && a.start > t && a.reminder && !a.reminder.nudgedAt && ['sent', 'delivered', 'read'].includes(a.reminder.state) && patient(a.patientId)?.consent === 'opted_in',
+  );
+
+/** The second reminder: a short nudge, only to patients who haven't confirmed. */
+export function sendNudges(day) {
+  if (sendBlock('reminder')) return 0;
+  if (!db().reminders.nudge?.enabled) return 0;
+  const ids = nudgeable(day).map((a) => a.id);
+  if (!ids.length) return 0;
+  const t = now();
+  const set = new Set(ids);
+  update((s) => {
+    for (const a of s.appointments) if (set.has(a.id)) Object.assign(a.reminder, { state: 'sent', nudgedAt: t });
+    logActivity(s, { ico: 'send', text: 'sent {p}', p: `${ids.length} reminder ${ids.length === 1 ? 'nudge' : 'nudges'} for ${shortDay(day)}`, href: '#/schedule' });
+  });
+  for (const id of ids) playReminder(id, pickOutcome([['confirmed', 0.55], ['read', 0.25], ['delivered', 0.12], ['reschedule', 0.05], ['failed', 0.03]]));
+  return ids.length;
+}
+
+// ---- Missed-appointment message -------------------------------------------------
+export const missedTemplate = () => db().templates.find((t) => t.name === 'missed_appointment' && t.status === 'approved') || null;
+// Long enough to use the Undo on "marked as a no-show" before anything reaches the patient.
+const MISSED_DELAY = 8000;
+function queueMissedMessage(id) {
+  if (!db().reminders.missed?.enabled) return;
+  setTimeout(() => {
+    const s = db();
+    const a = find(s.appointments, id);
+    const p = a && patient(a.patientId);
+    const tpl = missedTemplate();
+    if (!a || a.status !== 'no_show' || a.missedSent || !s.reminders.missed?.enabled) return;
+    if (!p || p.consent !== 'opted_in' || !tpl || sendBlock()) return;
+    let sent = null;
+    update((st) => {
+      const x = find(st.appointments, id);
+      const c = st.conversations.find((v) => v.patientId === p.id) || newConversation(st, p.id);
+      const m = { id: uid('m'), dir: 'out', text: templateText(tpl, templateVars(tpl, p, x)), at: now(), status: 'sent', authorId: null, auto: true, template: tpl.name, buttons: [...(tpl.buttons || [])] };
+      c.messages.push(m);
+      x.missedSent = true;
+      sent = [c.id, m.id];
+    });
+    if (sent) simulateDelivery(...sent);
+  }, MISSED_DELAY);
+}
+
 /** Send reminders for one day's appointments; statuses then update over the next few seconds. */
 export function sendReminders(day) {
   if (sendBlock('reminder')) return 0;
@@ -338,16 +440,7 @@ export function sendReminders(day) {
     for (const a of s.appointments) if (set.has(a.id)) a.reminder = { sentAt: t, state: 'sent' };
     logActivity(s, { ico: 'send', text: 'sent {p}', p: `${ids.length} reminders for ${shortDay(day)}`, href: '#/schedule' });
   });
-  for (const id of ids) {
-    const r = Math.random();
-    const final = r < 0.64 ? 'confirmed' : r < 0.8 ? 'read' : r < 0.91 ? 'delivered' : r < 0.96 ? 'reschedule' : 'failed';
-    const steps = final === 'failed' ? ['failed'] : ['delivered', ...(final === 'delivered' ? [] : ['read']), ...(final === 'confirmed' || final === 'reschedule' ? [final] : [])];
-    let at = 500;
-    for (const st of steps) {
-      at += 700 + Math.random() * 2600;
-      setTimeout(() => queueReminder(id, st), at);
-    }
-  }
+  for (const id of ids) playReminder(id, pickOutcome([['confirmed', 0.64], ['read', 0.16], ['delivered', 0.11], ['reschedule', 0.05], ['failed', 0.04]]));
   return ids.length;
 }
 
@@ -379,28 +472,133 @@ export function sendReminderFor(apptId) {
 }
 
 // ---- Broadcasts -------------------------------------------------------------------
-/** Send a draft or scheduled broadcast. Returns false if it was not sent (already out, missing or WhatsApp disconnected). */
+/** Per-variable fill for a broadcast: a patient field, or one text for everyone ('custom'). */
+export const defaultFill = (tpl) => (tpl?.params || []).map((k) => (k === 'custom' || k === 'closure_date' || k === 'code' ? { key: 'custom', text: '' } : { key: k }));
+
+/** The values one patient gets for a broadcast's variables. */
+export function broadcastVars(tpl, fill, p) {
+  const fills = fill?.length === (tpl.params || []).length ? fill : defaultFill(tpl);
+  return fills.map((f) => (f.key === 'custom' ? f.text || '' : templateVars({ params: [f.key] }, p)[0]));
+}
+
+/** Why a broadcast can't go out yet, or '' when it can. */
+export function broadcastIssue(b) {
+  const tpl = b && templateById(b.templateId);
+  if (!tpl) return 'Its template was deleted. Pick another one.';
+  if (tpl.status === 'pending') return `${tpl.name} is still in review with Meta.`;
+  if (tpl.status === 'rejected') return `${tpl.name} was rejected. Pick another template.`;
+  if (!audience(b.audience).ids.length) return 'Nobody in this audience has opted in to WhatsApp.';
+  const fills = b.fill?.length === (tpl.params || []).length ? b.fill : defaultFill(tpl);
+  const gap = fills.findIndex((f) => f.key === 'custom' && !String(f.text || '').trim());
+  if (gap >= 0) return `Fill in {{${gap + 1}}} before sending.`;
+  return '';
+}
+
+export function saveBroadcast(data, id = null) {
+  if (id) {
+    update((s) => Object.assign(find(s.broadcasts, id), data));
+    return id;
+  }
+  const nid = uid('b');
+  update((s) => s.broadcasts.unshift({ id: nid, createdAt: now(), ...data }));
+  return nid;
+}
+
+export function duplicateBroadcast(id) {
+  const b = find(db().broadcasts, id);
+  if (!b) return null;
+  return saveBroadcast({ name: `${b.name} (copy)`, templateId: b.templateId, audience: b.audience, fill: b.fill ? structuredClone(b.fill) : undefined, status: 'draft', scheduledAt: null });
+}
+
+/** Delete a draft; returns undo. */
+export function deleteBroadcast(id) {
+  let gone = null;
+  let at = -1;
+  update((s) => {
+    at = s.broadcasts.findIndex((b) => b.id === id);
+    if (at >= 0 && s.broadcasts[at].status === 'draft') [gone] = s.broadcasts.splice(at, 1);
+  });
+  return gone ? () => update((s) => s.broadcasts.splice(Math.min(at, s.broadcasts.length), 0, gone)) : null;
+}
+
+/** Move a scheduled broadcast back to drafts; returns undo. */
+export function unscheduleBroadcast(id) {
+  let when = null;
+  update((s) => {
+    const b = find(s.broadcasts, id);
+    if (b?.status !== 'scheduled') return;
+    when = b.scheduledAt;
+    Object.assign(b, { status: 'draft', scheduledAt: null });
+  });
+  return when
+    ? () =>
+        update((s) => {
+          const b = find(s.broadcasts, id);
+          if (b?.status === 'draft' && when > now()) Object.assign(b, { status: 'scheduled', scheduledAt: when });
+        })
+    : null;
+}
+
+/** Send a draft or scheduled broadcast. Returns false if it was not sent (already out, not ready or WhatsApp disconnected). */
 export function sendBroadcast(id) {
   const b = find(db().broadcasts, id);
-  if (!b || (b.status !== 'draft' && b.status !== 'scheduled') || sendBlock()) return false;
+  if (!b || (b.status !== 'draft' && b.status !== 'scheduled') || sendBlock() || broadcastIssue(b)) return false;
   const n = audience(b.audience).ids.length;
   update((s) => {
     const x = find(s.broadcasts, id);
     logActivity(s, { ico: 'megaphone', text: `${x.status === 'scheduled' ? 'sent the scheduled broadcast' : 'sent the broadcast'} {p}`, p: x.name, href: '#/campaigns', by: x.status === 'scheduled' ? null : s.meta.userId });
-    x.status = 'sending';
-    x.scheduledAt = null;
+    Object.assign(x, { status: 'sending', scheduledAt: null, startedAt: now(), total: n, progress: 0 });
   });
-  setTimeout(() => {
-    update((s) => {
-      const x = find(s.broadcasts, id);
-      if (!x || x.status !== 'sending') return;
-      x.status = 'sent';
-      x.sentAt = now();
-      x.stats = { sent: n, delivered: Math.round(n * 0.96), read: Math.round(n * 0.41), replied: Math.round(n * 0.03), booked: Math.round(n * 0.01) };
-      s.notifications.unshift({ id: uid('n'), at: now(), text: `Broadcast "${x.name}" went out to ${n} patients`, href: '#/campaigns', read: false, ico: 'megaphone', tone: 'green' });
-    });
-  }, 2600);
+  resumeDelivery(id);
   return true;
+}
+
+// Delivery runs in steps so the card shows progress; replies and bookings then trickle in.
+const deliveries = new Map();
+export function resumeDelivery(id) {
+  if (deliveries.has(id)) return;
+  const tick = () => {
+    const x = find(db().broadcasts, id);
+    if (!x || x.status !== 'sending') return deliveries.delete(id);
+    const step = Math.max(1, Math.ceil(x.total / 7));
+    if ((x.progress || 0) + step < x.total) {
+      update((s) => {
+        const y = find(s.broadcasts, id);
+        if (y?.status === 'sending') y.progress = Math.min(y.total, (y.progress || 0) + step);
+      });
+      deliveries.set(id, setTimeout(tick, 420));
+      return;
+    }
+    deliveries.delete(id);
+    finishBroadcast(id);
+  };
+  deliveries.set(id, setTimeout(tick, 420));
+}
+
+function finishBroadcast(id) {
+  const x = find(db().broadcasts, id);
+  if (!x || x.status !== 'sending') return;
+  const n = x.total;
+  const jitter = (r) => r * (0.85 + Math.random() * 0.3);
+  const goal = { delivered: Math.round(n * jitter(0.96)), read: Math.round(n * jitter(0.62)), replied: Math.round(n * jitter(0.09)), booked: Math.round(n * jitter(0.035)) };
+  goal.delivered = Math.min(n, goal.delivered);
+  goal.read = Math.min(goal.delivered, goal.read);
+  update((s) => {
+    const y = find(s.broadcasts, id);
+    Object.assign(y, { status: 'sent', sentAt: now(), progress: n, stats: { sent: n, delivered: Math.round(goal.delivered * 0.9), read: Math.round(goal.read * 0.25), replied: 0, booked: 0 } });
+    s.notifications.unshift({ id: uid('n'), at: now(), text: `Broadcast "${y.name}" went out to ${n} patients`, href: '#/campaigns', read: false, ico: 'megaphone', tone: 'green' });
+  });
+  // Reads, replies and bookings arrive over the next half minute.
+  for (let i = 1; i <= 5; i++) {
+    setTimeout(() => {
+      update((s) => {
+        const y = find(s.broadcasts, id);
+        if (!y?.stats) return;
+        const f = i / 5;
+        for (const k of Object.keys(goal)) y.stats[k] = Math.max(y.stats[k], Math.round(goal[k] * (k === 'delivered' ? 0.9 + 0.1 * f : f)));
+      });
+    }, i * 5000 + Math.random() * 1500);
+  }
 }
 
 // ---- Patients ---------------------------------------------------------------------

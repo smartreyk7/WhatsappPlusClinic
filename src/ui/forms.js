@@ -3,8 +3,8 @@ import { html, setHTML } from '../core/dom.js';
 import { icon } from '../core/icons.js';
 import { db, update, subscribe } from '../core/store.js';
 import { now } from '../core/clock.js';
-import { time, shortDay, dayKey, fromDayKey, hhmm, parseHHMM, atTime, startOfDay, addDays, sameDay, rel, age, phoneDigits, localInput, MIN } from '../core/format.js';
-import { patient, clinician, fullName, hoursFor, nextFree, nextWorkingDay, audience, audienceOptions, OPEN_STATUSES } from '../core/select.js';
+import { time, shortDay, dayKey, fromDayKey, hhmm, parseHHMM, atTime, startOfDay, addDays, sameDay, rel, age, phoneDigits, MIN } from '../core/format.js';
+import { patient, clinician, fullName, hoursFor, nextFree, audience, OPEN_STATUSES } from '../core/select.js';
 import {
   conflicts,
   restoreConflict,
@@ -14,17 +14,14 @@ import {
   sendTemplateTo,
   templateVars,
   fillTemplate,
-  templateById,
   templateByName,
   savePatient,
-  submitTemplate,
-  sendBroadcast,
   setApptStatus,
   sendReminderFor,
   uid,
 } from '../core/ops.js';
 import { TYPES, TYPE_MINS, REASONS, TAGS, CONSENT, LANGUAGES, TEMPLATE_CATEGORY, PARAM_LABELS, STATUS, SOURCES, REMINDER_STATE } from '../data/defs.js';
-import { avatar, pill, statusPill, consentPill, templateBody, bubble } from '../core/ui.js';
+import { avatar, pill, statusPill, consentPill, bubble } from '../core/ui.js';
 import { openModal, openDrawer, confirmDialog } from './overlay.js';
 import { toast } from './toast.js';
 
@@ -492,186 +489,14 @@ export function sendTemplateModal(pids, preset = null) {
   paintPreview();
 }
 
-// ---- Template -----------------------------------------------------------------------
+// ---- Template & broadcast: full pages under Campaigns -------------------------------
 export function newTemplate(copyId = null) {
-  const src = copyId ? templateById(copyId) : null;
-  const m = openModal({
-    title: src ? `Duplicate ${src.name}` : 'New message template',
-    sub: 'Templates are reviewed by Meta before they can be sent.',
-    size: 'lg',
-    body: html`<form class="form" id="tpl-form" data-submit="tpl-save" novalidate>
-      <div class="tpl-preview-wrap">
-        <div class="col" style="gap:14px">
-          <div class="field"><label class="field__label" for="tpl-name">Name</label>
-            <input class="input mono" id="tpl-name" name="name" placeholder="e.g. vaccine_reminder" value="${src ? `${src.name}_copy` : ''}" autocomplete="off" />
-            <p class="field__hint">Lowercase letters, numbers and underscores.</p></div>
-          <div class="form-grid">
-            <div class="field"><label class="field__label" for="tpl-cat">Category</label><select class="select" id="tpl-cat" name="category">${Object.entries(TEMPLATE_CATEGORY).map(
-              ([k, d]) => html`<option value="${k}" ${sel((src?.category || 'utility') === k)}>${d.label}</option>`,
-            )}</select></div>
-            <div class="field"><label class="field__label" for="tpl-lang">Language</label><select class="select" id="tpl-lang" name="language">${LANGUAGES.map(
-              (l) => html`<option ${sel((src?.language || 'English') === l)}>${l}</option>`,
-            )}</select></div>
-          </div>
-          <div class="field"><label class="field__label" for="tpl-body">Message</label>
-            <textarea class="textarea" id="tpl-body" name="body" rows="5" maxlength="1024" data-input="tpl-live">${src?.body || 'Hi {{1}}, '}</textarea>
-            <p class="field__hint">Use {{1}}, {{2}}… for details filled in per patient. {{1}} is the first name.</p></div>
-          <div class="field"><span class="field__label">Quick-reply buttons <span class="faint">(optional)</span></span>
-            <div class="form-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">${[0, 1, 2].map(
-              (i) => html`<input class="input" name="btn${i}" maxlength="25" placeholder="Button ${i + 1}" value="${src?.buttons?.[i] || ''}" data-input="tpl-live" aria-label="Button ${i + 1}" />`,
-            )}</div></div>
-          <p class="field__error" data-slot="error"></p>
-        </div>
-        <div class="col"><span class="field__label">Preview</span><div class="wa-preview" data-slot="preview"></div></div>
-      </div>
-    </form>`,
-    foot: html`<button type="button" class="btn" data-close>Cancel</button><button type="submit" form="tpl-form" class="btn btn--primary">${icon('send', 15)} Submit for review</button>`,
-    handlers: { input: { 'tpl-live': () => paint() }, submit: { 'tpl-save': () => save() } },
-  });
-  const form = m.el.querySelector('#tpl-form');
-  const err = errorSetter(m);
-  const buttons = () => [0, 1, 2].map((i) => form.elements[`btn${i}`].value.trim()).filter(Boolean);
-  function paint() {
-    const btns = buttons();
-    setHTML(
-      m.el.querySelector('[data-slot="preview"]'),
-      html`<div class="wa-bubble">${templateBody(form.elements.body.value || ' ')}</div>${
-        btns.length ? html`<div class="wa-bubble__btns">${btns.map((b) => html`<span>${icon('reply', 13)} ${b}</span>`)}</div>` : ''
-      }`,
-    );
-  }
-  function save() {
-    const F = form.elements;
-    const name = F.name.value.trim();
-    const text = F.body.value.trim();
-    if (!/^[a-z0-9_]{3,60}$/.test(name)) return err('Use 3–60 lowercase letters, numbers or underscores for the name.');
-    if (db().templates.some((t) => t.name === name)) return err('A template with this name already exists.');
-    if (!text) return err('Write the message.');
-    const nums = [...text.matchAll(/\{\{(\d+)\}\}/g)].map((x) => Number(x[1]));
-    const count = nums.length ? Math.max(...nums) : 0;
-    for (let i = 1; i <= count; i++) if (!nums.includes(i)) return err(`Number variables in order: {{${i}}} is missing.`);
-    submitTemplate({
-      name,
-      category: F.category.value,
-      language: F.language.value,
-      body: text,
-      buttons: buttons(),
-      params: Array.from({ length: count }, (_, i) => (i === 0 ? 'first_name' : 'custom')),
-    });
-    m.close();
-    toast(`${name} submitted for review`);
-  }
-  paint();
+  location.hash = copyId ? `#/campaigns/templates/${encodeURIComponent(copyId)}/copy` : '#/campaigns/templates/new';
 }
 
-// ---- Broadcast ----------------------------------------------------------------------
-export function newBroadcast(prefill = {}) {
-  const s = db();
-  const edit = prefill.editId ? s.broadcasts.find((b) => b.id === prefill.editId) : null;
-  const tpls = s.templates.filter((t) => t.status !== 'rejected' && t.category !== 'authentication');
-  const tplId = edit?.templateId || prefill.templateId || tpls.find((t) => t.status === 'approved')?.id;
-  const aud0 = edit?.audience || prefill.audience || 'all';
-  const when0 = edit?.scheduledAt || atTime(nextWorkingDay(now()), 9, 0);
-  const later0 = edit ? edit.status === 'scheduled' : !!prefill.schedule;
-
-  const m = openModal({
-    title: edit ? `Edit ${edit.name}` : 'New broadcast',
-    sub: 'Send an approved template to everyone in an audience who opted in.',
-    size: 'lg',
-    body: html`<form class="form" id="bc-form" data-submit="bc-save" novalidate>
-      <div class="tpl-preview-wrap">
-        <div class="col" style="gap:14px">
-          <div class="field"><label class="field__label" for="bc-name">Name</label><input class="input" id="bc-name" name="name" value="${edit?.name || ''}" placeholder="e.g. Winter flu reminders" autocomplete="off" /></div>
-          <div class="field"><label class="field__label" for="bc-tpl">Template</label><select class="select" id="bc-tpl" name="templateId" data-change="bc-live">${tpls.map(
-            (t) => html`<option value="${t.id}" ${sel(t.id === tplId)}>${t.name}${t.status === 'pending' ? ' (in review)' : ''}</option>`,
-          )}</select></div>
-          <div class="field"><label class="field__label" for="bc-aud">Audience</label><select class="select" id="bc-aud" name="audience" data-change="bc-live">${audienceOptions().map(
-            ([k, l]) => html`<option value="${k}" ${sel(k === aud0)}>${l}</option>`,
-          )}</select></div>
-          <div class="banner banner--sky" data-slot="aud"></div>
-          <div class="field"><span class="field__label">When</span>
-            <label class="check-row"><input type="radio" name="when" value="now" ${chk(!later0)} data-change="bc-live" /> Send now</label>
-            <label class="check-row"><input type="radio" name="when" value="later" ${chk(later0)} data-change="bc-live" /> Schedule for</label>
-            <input class="input" type="datetime-local" name="at" value="${localInput(when0)}" data-change="bc-live" aria-label="Scheduled time" /></div>
-          <p class="field__error" data-slot="error"></p>
-        </div>
-        <div class="col"><span class="field__label">Preview</span><div class="wa-preview" data-slot="preview"></div></div>
-      </div>
-    </form>`,
-    foot: html`<button type="button" class="btn" data-close>Cancel</button><span class="grow"></span><button type="button" class="btn" data-action="bc-draft">Save draft</button><button type="submit" form="bc-form" class="btn btn--wa" data-slot="go"></button>`,
-    handlers: {
-      change: { 'bc-live': () => paint() },
-      click: {
-        'bc-draft': () => {
-          const d = collect(true);
-          if (!d) return;
-          upsert({ ...d, status: 'draft', scheduledAt: null });
-          m.close();
-          toast('Draft saved');
-        },
-      },
-      submit: {
-        'bc-save': () => {
-          const d = collect(false);
-          if (!d) return;
-          if (d.later) {
-            upsert({ ...d, status: 'scheduled' });
-            m.close();
-            toast(`“${d.name}” scheduled for ${shortDay(d.scheduledAt)} at ${time(d.scheduledAt)}`);
-          } else {
-            const why = sendBlock();
-            if (why) return err(why);
-            const id = upsert({ ...d, status: 'draft', scheduledAt: null });
-            m.close();
-            if (sendBroadcast(id)) toast(`Sending “${d.name}”…`);
-            else toast(`“${d.name}” couldn't be sent right now.`, { tone: 'warn' });
-          }
-        },
-      },
-    },
-  });
-  const form = m.el.querySelector('#bc-form');
-  const err = errorSetter(m);
-
-  function collect(draft) {
-    const F = form.elements;
-    // It may have been sent (e.g. its schedule came due) while this dialog was open.
-    const cur = edit && db().broadcasts.find((b) => b.id === edit.id);
-    if (edit && (!cur || (cur.status !== 'draft' && cur.status !== 'scheduled'))) return err('This broadcast has already gone out, so it can’t be changed.') || null;
-    const name = F.name.value.trim();
-    if (!name) return err('Give the broadcast a name.') || null;
-    const tpl = templateById(F.templateId.value);
-    const later = F.when.value === 'later';
-    const scheduledAt = later ? new Date(F.at.value).getTime() : null;
-    if (!draft) {
-      if (tpl.status !== 'approved') return err(`${tpl.name} is still in review. Save a draft for now.`) || null;
-      if (!audience(F.audience.value).ids.length) return err('Nobody in this audience has opted in to WhatsApp.') || null;
-      if (later && !(scheduledAt > now())) return err('Pick a time in the future.') || null;
-    }
-    return { name, templateId: tpl.id, audience: F.audience.value, later, scheduledAt };
-  }
-  function upsert(d) {
-    const data = { name: d.name, templateId: d.templateId, audience: d.audience, status: d.status, scheduledAt: d.scheduledAt };
-    if (edit) {
-      update((st) => Object.assign(st.broadcasts.find((b) => b.id === edit.id), data));
-      return edit.id;
-    }
-    const id = uid('b');
-    update((st) => st.broadcasts.unshift({ id, createdAt: now(), ...data }));
-    return id;
-  }
-  function paint() {
-    const F = form.elements;
-    const tpl = templateById(F.templateId.value);
-    const aud = audience(F.audience.value);
-    const later = F.when.value === 'later';
-    F.at.disabled = !later;
-    setHTML(m.el.querySelector('[data-slot="aud"]'), html`${icon('users', 16)} ${aud.ids.length} will receive it${aud.excluded ? ` · ${aud.excluded} without consent are skipped` : ''}`);
-    setHTML(m.el.querySelector('[data-slot="go"]'), html`${icon('send', 15)} ${later ? 'Schedule' : 'Send now'}`);
-    const sample = patient(aud.ids[0]);
-    setHTML(m.el.querySelector('[data-slot="preview"]'), tpl ? bubble(fillTemplate(tpl, templateVars(tpl, sample)), tpl.buttons) : '');
-  }
-  paint();
+export function newBroadcast({ editId, templateId, audience: aud } = {}) {
+  const preset = templateId || aud;
+  location.hash = editId ? `#/campaigns/${encodeURIComponent(editId)}/edit` : preset ? `#/campaigns/new/${encodeURIComponent(preset)}` : '#/campaigns/new';
 }
 
 // ---- Team ---------------------------------------------------------------------------

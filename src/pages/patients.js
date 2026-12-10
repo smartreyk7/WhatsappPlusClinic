@@ -28,6 +28,39 @@ let sort = 'name';
 let limit = PAGE;
 const selected = new Set();
 
+/** Download patients as a spreadsheet (CSV). */
+export function exportPatientsCSV(list = db().patients) {
+  const t = now();
+  const data = [
+    ['First name', 'Last name', 'Phone', 'Email', 'Date of birth', 'Sex', 'Tags', 'Usual clinician', 'Last visit', 'Next appointment', 'WhatsApp consent'],
+    ...list.map((p) => [
+      p.first,
+      p.last,
+      p.phone,
+      p.email,
+      dayKey(p.dob),
+      p.sex,
+      p.tags.map((k) => TAGS[k]?.label).join('; '),
+      clinician(p.clinicianId)?.name,
+      lastVisit(p.id, t) ? dayKey(lastVisit(p.id, t).start) : '',
+      nextVisit(p.id, t) ? `${dayKey(nextVisit(p.id, t).start)} ${time(nextVisit(p.id, t).start)}` : '',
+      CONSENT[p.consent].label,
+    ]),
+  ];
+  download(`patients-${dayKey(t)}.csv`, toCSV(data), 'text/csv;charset=utf-8');
+  toast(`Exported ${plural(list.length, 'patient')}`);
+}
+
+/** Open the patient list showing one WhatsApp consent state. */
+export function patientsWithConsent(k) {
+  consent = k;
+  q = '';
+  clin = 'all';
+  tag = 'all';
+  limit = PAGE;
+  location.hash = '#/patients';
+}
+
 export default {
   mount(root) {
     root.innerHTML = String(html`
@@ -169,28 +202,6 @@ export default {
       );
     }
 
-    function exportCSV(list) {
-      const t = now();
-      const data = [
-        ['First name', 'Last name', 'Phone', 'Email', 'Date of birth', 'Sex', 'Tags', 'Usual clinician', 'Last visit', 'Next appointment', 'WhatsApp consent'],
-        ...list.map((p) => [
-          p.first,
-          p.last,
-          p.phone,
-          p.email,
-          dayKey(p.dob),
-          p.sex,
-          p.tags.map((k) => TAGS[k]?.label).join('; '),
-          clinician(p.clinicianId)?.name,
-          lastVisit(p.id, t) ? dayKey(lastVisit(p.id, t).start) : '',
-          nextVisit(p.id, t) ? `${dayKey(nextVisit(p.id, t).start)} ${time(nextVisit(p.id, t).start)}` : '',
-          CONSENT[p.consent].label,
-        ]),
-      ];
-      download(`patients-${dayKey(t)}.csv`, toCSV(data), 'text/csv;charset=utf-8');
-      toast(`Exported ${plural(list.length, 'patient')}`);
-    }
-
     function render() {
       header();
       stats();
@@ -207,7 +218,7 @@ export default {
       click: {
         'pt-new': () => newPatient(),
         'pt-noop': () => {},
-        'pt-export': () => exportCSV(rows()),
+        'pt-export': () => exportPatientsCSV(rows()),
         'pt-consent': (el) => {
           consent = el.dataset.v;
           reset();
@@ -238,7 +249,7 @@ export default {
           location.hash = `#/inbox/${ensureConversation(el.dataset.id)}`;
         },
         'pt-bulk-send': () => sendTemplateModal([...selected]),
-        'pt-bulk-export': () => exportCSV(db().patients.filter((p) => selected.has(p.id))),
+        'pt-bulk-export': () => exportPatientsCSV(db().patients.filter((p) => selected.has(p.id))),
         'pt-bulk-clear': () => {
           selected.clear();
           table();

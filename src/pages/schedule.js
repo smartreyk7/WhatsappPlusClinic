@@ -31,6 +31,13 @@ let view = 'day';
 let showCancelled = false;
 const hidden = new Set();
 
+/** Open this week with only one clinician showing (Reports links here from its clinician table). */
+export function weekFor(clinicianId) {
+  hidden.clear();
+  db().clinicians.forEach((c) => c.id !== clinicianId && hidden.add(c.id));
+  location.hash = `#/schedule/${dayKey(startOfDay(now()))}/week`;
+}
+
 const hourLabel = (h) => (h % 24 === 0 ? '12 AM' : h === 12 ? '12 PM' : h > 12 ? `${h - 12} PM` : `${h} AM`);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const isTyping = (el) => el instanceof Element && !!el.closest('input, textarea, select, [contenteditable="true"]');

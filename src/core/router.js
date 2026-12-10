@@ -9,6 +9,8 @@ import patients from '../pages/patients.js';
 import patientPage from '../pages/patient.js';
 import schedule from '../pages/schedule.js';
 import campaigns from '../pages/campaigns.js';
+import broadcast from '../pages/broadcast.js';
+import templateEditor from '../pages/template-editor.js';
 import reports from '../pages/reports.js';
 import settings from '../pages/settings.js';
 
@@ -22,6 +24,12 @@ const routes = [
   ['/schedule/:date', schedule],
   ['/schedule/:date/:view', schedule],
   ['/campaigns', campaigns],
+  ['/campaigns/new', broadcast],
+  ['/campaigns/:section', campaigns],
+  ['/campaigns/templates/new', templateEditor],
+  ['/campaigns/new/:preset', broadcast],
+  ['/campaigns/:id/edit', broadcast],
+  ['/campaigns/templates/:id/:mode', templateEditor],
   ['/reports', reports],
   ['/settings', settings],
   ['/settings/:section', settings],

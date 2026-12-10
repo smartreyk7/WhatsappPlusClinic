@@ -37,8 +37,11 @@ export function setHTML(el, content) {
   return el;
 }
 
-/** Re-render while keeping what the user typed and where the caret was. */
-export function keepInputs(root, render) {
+/**
+ * Re-render while keeping what the user typed and where the caret was. Pages that hold
+ * every field in their own state pass { values: false } to keep only focus and caret.
+ */
+export function keepInputs(root, render, { values = true } = {}) {
   const sel = 'input[name], textarea[name], select[name], [data-persist]';
   const key = (el) =>
     [el.form?.id || '', el.name || el.dataset.persist, el.type === 'radio' || el.type === 'checkbox' ? el.value : ''].join('|');
@@ -53,8 +56,10 @@ export function keepInputs(root, render) {
   for (const el of $$(sel, root)) {
     const s = saved.get(key(el));
     if (!s) continue;
-    if (el.type === 'checkbox' || el.type === 'radio') el.checked = s.checked;
-    else if (el.type !== 'file') el.value = s.value;
+    if (values) {
+      if (el.type === 'checkbox' || el.type === 'radio') el.checked = s.checked;
+      else if (el.type !== 'file') el.value = s.value;
+    }
     if (s.focus) focus = [el, s];
   }
   if (focus) {

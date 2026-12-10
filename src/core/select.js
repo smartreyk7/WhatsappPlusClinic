@@ -76,6 +76,44 @@ export function capacityMins(day, clinicianId) {
   return h ? (h.close - h.open) / MIN - (h.lunch ? 60 : 0) : 0;
 }
 export const isOpen = (day) => !!hoursFor(day);
+/** Is the clinic open at this moment? Lunch counts as open: the front desk still answers. */
+export function openAt(t) {
+  const h = hoursFor(startOfDay(t));
+  return !!h && t >= h.open && t < h.close;
+}
+/** When the clinic next opens after t (looking two weeks ahead), or null. */
+export function nextOpening(t) {
+  for (let i = 0; i < 14; i++) {
+    const h = hoursFor(addDays(startOfDay(t), i));
+    if (h && h.open > t) return h.open;
+  }
+  return null;
+}
+/** Total opening hours in a week, lunch included. */
+export const weeklyOpenHours = () =>
+  db().clinic.hours.reduce((sum, h) => {
+    if (!h || h.closed) return sum;
+    const o = parseHHMM(h.open);
+    const c = parseHHMM(h.close);
+    return sum + Math.max(0, c.h * 60 + c.m - (o.h * 60 + o.m)) / 60;
+  }, 0);
+
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/**
+ * What goes out on its own when a patient writes `text` at `at`: a keyword answer first,
+ * then the away message when the clinic is closed, or else the greeting for a first message.
+ */
+export function autoRepliesFor(text, { at = now(), firstContact = false } = {}) {
+  const a = db().autoReplies;
+  const words = String(text).toLowerCase();
+  const out = [];
+  const rule = a.rules.find((r) => r.enabled && r.keyword && new RegExp(`(^|[^a-z0-9])${escRe(r.keyword.toLowerCase())}([^a-z0-9]|$)`).test(words));
+  if (rule) out.push({ kind: 'keyword', text: rule.reply, rule });
+  if (!openAt(at)) {
+    if (a.away.enabled && a.away.text) out.push({ kind: 'away', text: a.away.text });
+  } else if (firstContact && a.greeting.enabled && a.greeting.text) out.push({ kind: 'greeting', text: a.greeting.text });
+  return out;
+}
 export function nextWorkingDay(t) {
   let d = addDays(startOfDay(t), 1);
   for (let i = 0; i < 14 && !isOpen(d); i++) d = addDays(d, 1);
@@ -178,7 +216,77 @@ export function audienceMatch(key) {
 export function audience(key) {
   const all = db().patients.filter(audienceMatch(key));
   const ids = all.filter((p) => p.consent === 'opted_in').map((p) => p.id);
-  return { total: all.length, ids, excluded: all.length - ids.length };
+  const optedOut = all.filter((p) => p.consent === 'opted_out').length;
+  return { total: all.length, ids, excluded: all.length - ids.length, optedOut, pending: all.length - ids.length - optedOut };
+}
+/** One line on who an audience is, for pickers. */
+export function audienceHint(key) {
+  if (key === 'all') return 'Everyone who opted in';
+  if (key === 'recall') return 'Yearly check-up overdue';
+  if (key.startsWith('tag:')) return 'Patients with this tag';
+  if (key.startsWith('clin:')) return 'Their usual clinician';
+  return '';
+}
+
+// ---- Campaign numbers ------------------------------------------------------------
+const reminderTemplateName = () => db().templates.find((t) => t.id === db().reminders?.templateId)?.name || 'appointment_reminder';
+const REMINDER_READ = new Set(['read', 'confirmed', 'reschedule']);
+const REMINDER_REPLIED = new Set(['confirmed', 'reschedule']);
+
+/**
+ * Template messages sent, read and replied to: one-to-one sends in conversations, batch
+ * reminders (tracked on appointments) and broadcasts. With `since`, only what went out after it.
+ */
+function templateMessages(since = 0) {
+  const rows = [];
+  const remName = reminderTemplateName();
+  for (const c of db().conversations) {
+    let answered = false; // an inbound message comes after this one
+    for (let i = c.messages.length - 1; i >= 0; i--) {
+      const m = c.messages[i];
+      if (m.dir === 'in') answered = true;
+      // Reminders that drew a reply are copied into the chat; the appointment already counts them.
+      else if (m.template && m.at >= since && !(m.auto && m.template === remName)) rows.push({ name: m.template, kind: 'direct', sent: 1, read: m.status === 'read' ? 1 : 0, replied: answered ? 1 : 0 });
+    }
+  }
+  for (const a of db().appointments) {
+    const r = a.reminder;
+    if (!r || r.sentAt < since || r.state === 'failed') continue;
+    rows.push({ name: remName, kind: 'reminder', sent: 1, read: REMINDER_READ.has(r.state) ? 1 : 0, replied: REMINDER_REPLIED.has(r.state) ? 1 : 0 });
+  }
+  for (const b of db().broadcasts) {
+    if (!b.stats || (b.sentAt || 0) < since) continue;
+    const t = db().templates.find((x) => x.id === b.templateId);
+    rows.push({ name: t?.name || '', kind: 'broadcast', sent: b.stats.sent, read: b.stats.read, replied: b.stats.replied, booked: b.stats.booked || 0 });
+  }
+  return rows;
+}
+/** Sent / read / replied counts per template name, all time. */
+export function templateUsage() {
+  const out = new Map();
+  for (const r of templateMessages()) {
+    const u = out.get(r.name) || { sent: 0, read: 0, replied: 0 };
+    u.sent += r.sent;
+    u.read += r.read;
+    u.replied += r.replied;
+    out.set(r.name, u);
+  }
+  return out;
+}
+/** Totals for the Campaigns stats over the last `days`. */
+export function campaignTotals(days = 30, t = now()) {
+  const rows = templateMessages(t - days * DAY);
+  const sum = (k, kind) => rows.reduce((s, r) => s + (!kind || r.kind === kind ? r[k] || 0 : 0), 0);
+  return {
+    sent: sum('sent'),
+    read: sum('read'),
+    replied: sum('replied'),
+    reminders: sum('sent', 'reminder'),
+    broadcast: sum('sent', 'broadcast'),
+    direct: sum('sent', 'direct'),
+    booked: sum('booked', 'broadcast'),
+    broadcasts: rows.filter((r) => r.kind === 'broadcast').length,
+  };
 }
 export function audienceOptions() {
   return [

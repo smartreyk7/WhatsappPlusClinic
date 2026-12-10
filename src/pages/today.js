@@ -470,7 +470,7 @@ export default {
         R('recalls'),
         html`<header class="card__head"><span class="card__icon is-amber">${icon('refresh', 16)}</span><div class="grow"><h2 class="card__title">Recalls due</h2><p class="card__sub">${num(
           list.length,
-        )} overdue · ${num(soon)} due soon</p></div><a class="btn btn--sm btn--ghost" href="#/campaigns" title="Broadcast"><span class="btn__label">Broadcast</span>${icon('chevR', 14)}</a></header>
+        )} overdue · ${num(soon)} due soon</p></div><a class="btn btn--sm btn--ghost" href="#/campaigns/new/recall" title="Send a recall broadcast"><span class="btn__label">Broadcast</span>${icon('chevR', 14)}</a></header>
         <div class="tile-fill">${
           list.length
             ? list.slice(0, listMax()).map((p) => {

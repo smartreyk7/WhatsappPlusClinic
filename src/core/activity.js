@@ -55,7 +55,7 @@ export function deriveActivity(s) {
     if (p.createdAt) add({ at: p.createdAt, by: pick(`${p.id}n`), ico: 'userPlus', text: 'registered {p} as a new patient', p: `${p.first} ${p.last}`, href: `#/patients/${p.id}` });
   }
   for (const t of s.templates) {
-    if (t.status === 'pending' && t.updatedAt) add({ at: t.updatedAt, by: pick(t.id), ico: 'template', text: 'submitted {p} for approval', p: t.name, href: '#/campaigns' });
+    if (t.status === 'pending' && t.updatedAt) add({ at: t.updatedAt, by: pick(t.id), ico: 'template', text: 'submitted {p} for approval', p: t.name, href: '#/campaigns/templates' });
   }
   return out.sort((a, b) => b.at - a.at).slice(0, 60);
 }

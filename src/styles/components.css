@@ -489,6 +489,30 @@
 }
 .wa-bubble mark { padding: 0 3px; border-radius: 4px; background: var(--primary-soft); color: var(--primary); font-weight: 650; }
 .wa-bubble__time { margin-top: 3px; text-align: right; font-size: 10.5px; color: var(--muted); font-weight: 600; }
+.wa-bubble__head { display: block; margin-bottom: 4px; font-weight: 700; }
+.wa-bubble__foot { display: block; margin-top: 6px; color: var(--muted); font-size: 0.88em; }
+/* A template variable: filled with a real value, an unfilled slot, or a value still missing */
+mark.wa-var { padding: 0 3px; border-radius: 4px; background: var(--primary-soft); color: var(--primary); font-weight: 650; }
+mark.wa-var.is-slot { background: color-mix(in srgb, var(--primary) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 40%, transparent); font-weight: 600; white-space: nowrap; }
+mark.wa-var.is-missing { background: var(--red-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 50%, transparent); color: var(--red); font-family: var(--mono); font-size: 0.9em; }
+.wa-msg { min-width: 0; max-width: 100%; }
+/* Quick replies belong to the message: joined under the bubble by a hairline */
+.wa-msg.has-btns .wa-bubble { border-bottom-right-radius: 0; border-bottom-left-radius: 0; box-shadow: none; }
+.wa-msg__btns { display: grid; overflow: hidden; border-radius: 0 0 11px 11px; background: var(--bubble-in); box-shadow: var(--shadow-sm); }
+.wa-msg__btns span { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px; border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); color: var(--sky); font-size: 12.5px; font-weight: 650; }
+
+/* A phone-sized chat screen around a preview: who it is from, the message, a caption */
+.wa-screen { overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-card); }
+.wa-screen__bar { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--line-soft); }
+.wa-screen__who { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.wa-screen__who b { overflow: hidden; font-size: 13.5px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.wa-screen__who span { display: inline-flex; align-items: center; gap: 4px; color: var(--wa); font-size: 11.5px; font-weight: 600; }
+.wa-screen__chat { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-height: 300px; padding: 14px 14px 20px; border-radius: 0; }
+.wa-screen__chat .wa-msg { max-width: 90%; }
+.wa-screen__day { align-self: center; padding: 3px 10px; border-radius: 7px; background: var(--surface); box-shadow: var(--shadow-sm); color: var(--muted); font-size: 11px; font-weight: 650; }
+.wa-screen__empty { display: flex; flex-direction: column; align-items: center; gap: 8px; align-self: stretch; margin: auto 0; padding: 30px 16px; color: var(--muted); font-size: 13px; font-weight: 600; text-align: center; }
+.wa-screen__foot { display: flex; align-items: center; gap: 6px; min-height: 46px; padding: 6px 8px 6px 14px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 12px; font-weight: 600; }
+.wa-screen__foot b { color: var(--ink); }
 .wa-bubble__btns { display: grid; gap: 4px; margin-top: 6px; }
 .wa-bubble__btns span {
   display: flex;
@@ -685,3 +709,64 @@
 .pick__name { display: block; font-weight: 650; }
 .pick__sub { display: block; font-size: 12px; color: var(--muted); font-weight: 600; }
 .popover__head { display: flex; align-items: center; gap: 8px; padding: 6px 10px 8px; }
+
+/* ---------- Charts: marks, hover read-out, keys ---------- */
+.chart { width: 100%; height: auto; overflow: visible; }
+.chart text { font: 600 10.5px var(--font); fill: var(--muted); }
+.chart text.is-strong { fill: var(--ink); font-weight: 700; }
+.chart .grid line { stroke: var(--line-soft); }
+.chart .axis { stroke: var(--line); }
+.chart .ch-dot,
+.chart .ch-focus { stroke: var(--surface); stroke-width: 2; }
+.chart .ch-end { fill: var(--ink); font-size: 11.5px; font-weight: 650; }
+.ch-hit { fill: transparent; }
+.ch-guide { stroke: var(--faint); stroke-width: 1; }
+.ch-col .ch-guide,
+.ch-col .ch-focus { opacity: 0; transition: opacity 0.12s; }
+.ch-col:hover .ch-guide,
+.ch-col:hover .ch-focus { opacity: 1; }
+.cl-band { fill: transparent; transition: fill 0.12s; }
+.cl-col:hover .cl-band { fill: var(--surface-2); }
+
+.chart-tip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 90;
+  min-width: 150px;
+  max-width: 340px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.1s;
+}
+.chart-tip.is-on { opacity: 1; }
+.chart-tip__title { margin-bottom: 5px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.chart-tip__row { display: flex; align-items: center; gap: 8px; line-height: 1.65; }
+.chart-tip__row b { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; white-space: pre; }
+.chart-tip__row span { color: var(--muted); font-weight: 500; white-space: nowrap; }
+.chart-tip__key { flex: none; background: var(--k); }
+.chart-tip__key.is-line { width: 12px; height: 3px; border-radius: 2px; }
+.chart-tip__key.is-box { width: 9px; height: 9px; border-radius: 3px; }
+.chart-tip__key.is-none { background: transparent; }
+
+/* Series keys for legends: a short line for lines, a small box for bars and cells */
+.key { display: inline-block; flex: none; }
+.key--line { width: 14px; height: 3px; border-radius: 2px; background: var(--k); }
+.key--box { width: 10px; height: 10px; border-radius: 3px; background: var(--k); }
+.key--hatch { width: 10px; height: 10px; border-radius: 3px; background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--primary) 32%, transparent) 0 2px, var(--primary-soft) 2px 4.2px); }
+
+/* A whole split into parts: thin, 2px of surface between parts, no text inside */
+.segbar { display: flex; gap: 2px; height: 10px; }
+.segbar__part { min-width: 6px; border-radius: 999px; background: var(--c); }
+.segbar__part:hover { filter: brightness(1.08); }
+
+.hbars { display: flex; flex-direction: column; gap: 13px; }
+.hbar__top { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 5px; font-size: 12.5px; font-weight: 600; }
+.hbar__track { height: 8px; overflow: hidden; border-radius: 999px; background: var(--surface-3); }
+.hbar__fill { display: block; height: 100%; border-radius: inherit; }

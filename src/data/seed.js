@@ -32,6 +32,45 @@ const NOTES = [
 ];
 
 /** Opening hours by weekday, index 0 = Sunday. */
+/** Sent automatically after a no-show when Settings > Reminders asks for it. */
+export const MISSED_TEMPLATE = {
+  name: 'missed_appointment',
+  category: 'utility',
+  language: 'English',
+  status: 'approved',
+  body: 'Hi {{1}}, we missed you at your appointment with {{2}} on {{3}}. Tap Rebook and we will find you a new time.',
+  params: ['first_name', 'clinician', 'date'],
+  buttons: ['Rebook'],
+};
+export const REMINDER_DEFAULTS = {
+  enabled: true,
+  first: 24,
+  sendAt: '11:00',
+  templateId: 't1',
+  askConfirm: true,
+  nudge: { enabled: true, hours: 2 },
+  missed: { enabled: true },
+};
+
+/** Fill in settings added after this browser first saved its data. */
+export function upgrade(s) {
+  const r = (s.reminders ||= {});
+  if (r.first == null) r.first = Array.isArray(r.offsets) && r.offsets.length ? Math.max(...r.offsets) : REMINDER_DEFAULTS.first;
+  delete r.offsets;
+  for (const k of ['enabled', 'sendAt', 'templateId', 'askConfirm']) if (r[k] == null) r[k] = REMINDER_DEFAULTS[k];
+  r.nudge ||= structuredClone(REMINDER_DEFAULTS.nudge);
+  if (!r.missed) {
+    // First upgrade only: the missed-visit message arrives with its template. Deleting the
+    // template later is the clinic's choice, so it is not put back on the next load.
+    r.missed = structuredClone(REMINDER_DEFAULTS.missed);
+    if (!s.templates.some((t) => t.name === MISSED_TEMPLATE.name)) {
+      const id = s.templates.some((t) => t.id === 't9') ? `t9${Date.now().toString(36)}` : 't9';
+      s.templates.push({ id, ...MISSED_TEMPLATE, updatedAt: Date.now() });
+    }
+  }
+  return s;
+}
+
 export const HOURS = [
   { closed: true, open: '09:00', close: '13:00' },
   { closed: false, open: '08:30', close: '17:00' },
@@ -323,12 +362,13 @@ export function seed() {
   const templates = [
     { id: 't1', name: 'appointment_reminder', category: 'utility', language: 'English', status: 'approved', body: 'Hi {{1}}, this is a reminder of your appointment with {{2}} on {{3}} at {{4}}. Please confirm, or let us know if you need to reschedule.', params: ['first_name', 'clinician', 'date', 'time'], buttons: ['Confirm', 'Reschedule'], updatedAt: addDays(today, -58) },
     { id: 't2', name: 'appointment_booked', category: 'utility', language: 'English', status: 'approved', body: "Hi {{1}}, you're booked in with {{2}} on {{3}} at {{4}}. Reply here if you need to change anything.", params: ['first_name', 'clinician', 'date', 'time'], buttons: [], updatedAt: addDays(today, -58) },
-    { id: 't3', name: 'annual_review_due', category: 'utility', language: 'English', status: 'approved', body: 'Hi {{1}}, our records show you are due for your yearly review at {{2}}. Tap below and we will find a time that suits you.', params: ['first_name', 'clinic'], buttons: ['Book a time'], updatedAt: addDays(today, -41) },
-    { id: 't4', name: 'flu_vaccine_clinic', category: 'marketing', language: 'English', status: 'approved', body: 'Flu season is here, {{1}}. Walk-in flu vaccines run every weekday 2–5 pm at {{2}}. Reply BOOK and we will save you a time.', params: ['first_name', 'clinic'], buttons: ['Book', 'Not now'], updatedAt: addDays(today, -30) },
+    { id: 't3', name: 'annual_review_due', category: 'utility', language: 'English', status: 'approved', header: 'Time for your yearly review', body: 'Hi {{1}}, our records show you are due for your yearly review at {{2}}. Tap below and we will find a time that suits you.', params: ['first_name', 'clinic'], buttons: ['Book a time'], updatedAt: addDays(today, -41) },
+    { id: 't4', name: 'flu_vaccine_clinic', category: 'marketing', language: 'English', status: 'approved', body: 'Flu season is here, {{1}}. Walk-in flu vaccines run every weekday 2–5 pm at {{2}}. Reply BOOK and we will save you a time.', params: ['first_name', 'clinic'], footer: 'Reply STOP to opt out', buttons: ['Book', 'Not now'], updatedAt: addDays(today, -30) },
     { id: 't5', name: 'results_available', category: 'utility', language: 'English', status: 'approved', body: 'Hi {{1}}, your recent results are ready. Reply here or call us to arrange a quick follow-up with {{2}}.', params: ['first_name', 'clinician'], buttons: [], updatedAt: addDays(today, -73) },
     { id: 't6', name: 'holiday_closure', category: 'utility', language: 'English', status: 'pending', body: 'Please note {{1}} is closed on {{2}}. For anything urgent, call 911 or go to the nearest emergency department.', params: ['clinic', 'closure_date'], buttons: [], updatedAt: ago(60 * 20) },
     { id: 't7', name: 'login_code', category: 'authentication', language: 'English', status: 'approved', body: '{{1}} is your verification code. For your security, do not share this code.', params: ['code'], buttons: [], updatedAt: addDays(today, -120) },
     { id: 't8', name: 'visit_feedback', category: 'marketing', language: 'English', status: 'rejected', reason: 'Asks for a rating but gives no way to opt out of marketing messages.', body: 'How was your visit with {{1}}? Reply with a score from 1 to 5.', params: ['clinician'], buttons: [], updatedAt: addDays(today, -12) },
+    { id: 't9', ...MISSED_TEMPLATE, updatedAt: addDays(today, -58) },
   ];
   const fill = (name, vars) => templates.find((t) => t.name === name).body.replace(/\{\{(\d+)\}\}/g, (_, i) => vars[Number(i) - 1] ?? '');
 
@@ -553,7 +593,7 @@ export function seed() {
     { id: 'n1', at: ago(9), text: `${name(p1)}: high temperature and a rash, asked to be seen today`, href: `#/inbox/${c1.id}`, read: false, ico: 'alert', tone: 'red' },
     { id: 'n2', at: ago(25), text: `${name(p2)} asked to reschedule their follow-up`, href: `#/inbox/${c2.id}`, read: false, ico: 'calendar', tone: 'violet' },
     { id: 'n3', at: ago(200), text: `New patient enquiry from ${name(p11)}`, href: `#/inbox/${c11.id}`, read: false, ico: 'userPlus', tone: 'indigo' },
-    { id: 'n4', at: ago(60 * 20), text: 'Template holiday_closure is waiting for review by Meta', href: '#/campaigns', read: true, ico: 'template', tone: 'amber' },
+    { id: 'n4', at: ago(60 * 20), text: 'Template holiday_closure is waiting for review by Meta', href: '#/campaigns/templates', read: true, ico: 'template', tone: 'amber' },
     { id: 'n5', at: ago(60 * 26), text: `Flu vaccine week: ${broadcasts[1].stats.booked} bookings from the broadcast so far`, href: '#/campaigns', read: true, ico: 'megaphone', tone: 'green' },
   ];
 
@@ -576,7 +616,7 @@ export function seed() {
       fields: ['messages', 'message_template_status_update'],
       checklist: [true, true, true, false, false, true],
     },
-    reminders: { enabled: true, offsets: [24], templateId: 't1', askConfirm: true, sendAt: '11:00' },
+    reminders: structuredClone(REMINDER_DEFAULTS),
     autoReplies,
     savedReplies,
     privacy: { requireOptIn: true, hideClinical: false, retentionMonths: 24, optOutWords: 'STOP, UNSUBSCRIBE' },

@@ -47,6 +47,13 @@ import { newMessage, newAppointment, sendTemplateModal, apptDrawer } from '../ui
 let filter = 'all';
 let query = '';
 
+/** Open the inbox showing open conversations that match a search, such as a label name (used by Reports). */
+export function inboxSearch(q) {
+  filter = 'all';
+  query = q;
+  location.hash = '#/inbox';
+}
+
 const FILTERS = [
   ['all', 'All'],
   ['unread', 'Unread'],
@@ -107,7 +114,12 @@ export default {
       if (q) {
         list = list.filter((c) => {
           const p = patient(c.patientId);
-          return fullName(p).toLowerCase().includes(q) || (digits.length >= 3 && phoneDigits(p.phone).includes(digits)) || c.messages.some((m) => m.text.toLowerCase().includes(q));
+          return (
+            fullName(p).toLowerCase().includes(q) ||
+            (digits.length >= 3 && phoneDigits(p.phone).includes(digits)) ||
+            c.labels.some((l) => LABELS[l]?.label.toLowerCase() === q) ||
+            c.messages.some((m) => m.text.toLowerCase().includes(q))
+          );
         });
       }
       return list.filter((c) => c.messages.length || c.id === convId).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || lastAt(b) - lastAt(a));

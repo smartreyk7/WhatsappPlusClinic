@@ -1,5 +1,5 @@
 // Single in-memory store persisted to localStorage, with a simple subscribe API.
-import { seed } from '../data/seed.js';
+import { seed, upgrade } from '../data/seed.js';
 import { addDays, startOfDay, DAY } from './format.js';
 import { deriveActivity } from './activity.js';
 
@@ -13,6 +13,7 @@ const subs = new Set();
 
 export function initStore() {
   state = load() || seed();
+  upgrade(state);
   // Data saved before the activity log existed: rebuild one from what it already records.
   if (!Array.isArray(state.activity)) state.activity = deriveActivity(state);
   state.rev = (state.rev || 0) + 1;
@@ -23,6 +24,7 @@ export function initStore() {
     if (e.storageArea !== localStorage || e.key !== KEY || e.newValue == null) return;
     const next = load();
     if (!next) return;
+    upgrade(next);
     clearTimeout(saveTimer);
     saveTimer = 0;
     state = next;
@@ -56,7 +58,7 @@ export function subscribe(fn) {
 }
 
 export function reset() {
-  state = seed();
+  state = upgrade(seed());
   state.activity = deriveActivity(state);
   state.rev = 1;
   save();
@@ -64,6 +66,36 @@ export function reset() {
 }
 
 export const exportJSON = () => JSON.stringify(state, null, 2);
+
+/** The parts a backup must have before it may replace this browser's data. */
+const REQUIRED = ['clinic', 'whatsapp', 'reminders', 'autoReplies', 'privacy', 'team', 'clinicians', 'patients', 'appointments', 'conversations', 'templates'];
+
+/** Why a parsed backup can't be restored, or null when it can. */
+export function checkBackup(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data) || data.v !== 1 || typeof data.baseDay !== 'number') return "This file isn't a WhatsappPlus backup.";
+  const missing = REQUIRED.filter((k) => data[k] == null);
+  if (missing.length) return `This file isn't a full backup: it has no ${missing.slice(0, 3).join(', ')}.`;
+  const lists = ['team', 'clinicians', 'patients', 'appointments', 'conversations', 'templates'];
+  if (lists.some((k) => !Array.isArray(data[k]))) return 'This backup is damaged: some of its lists are not lists.';
+  if (!data.clinic.hours || data.clinic.hours.length !== 7) return 'This backup is damaged: its opening hours are incomplete.';
+  return null;
+}
+
+/** Replace everything with a checked backup. */
+export function replaceAll(data) {
+  // Same as opening saved data on a later day: dates move with the calendar.
+  const days = Math.round((startOfDay(Date.now()) - data.baseDay) / DAY);
+  if (days) {
+    shift(data, days);
+    data.baseDay = startOfDay(Date.now());
+  }
+  state = upgrade(data);
+  if (!Array.isArray(state.activity)) state.activity = deriveActivity(state);
+  state.rev = (state.rev || 0) + 1;
+  clearTimeout(saveTimer);
+  save();
+  subs.forEach((fn) => fn(state));
+}
 
 function save() {
   saveTimer = 0;
