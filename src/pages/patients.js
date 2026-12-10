@@ -3,28 +3,33 @@ import { icon } from '../core/icons.js';
 import { db } from '../core/store.js';
 import { now } from '../core/clock.js';
 import { time, date, shortDay, age, pct, plural, phoneDigits, dayKey, DAY } from '../core/format.js';
-import { clinician, fullName, lastVisit, nextVisit, recallsDue } from '../core/select.js';
+import { patient, clinician, fullName, lastVisit, nextVisit, recallsDue } from '../core/select.js';
 import { ensureConversation, setTag } from '../core/ops.js';
-import { avatar, empty, stat, statusPill, consentPill, tagPills } from '../core/ui.js';
+import { avatar, empty, stat, pill, statusPill, consentPill, tagPills } from '../core/ui.js';
 import { TAGS, CONSENT } from '../data/defs.js';
 import { download, toCSV } from '../core/download.js';
 import { setHeader } from '../ui/shell.js';
 import { toast } from '../ui/toast.js';
 import { openPopover } from '../ui/overlay.js';
-import { newPatient, sendTemplateModal } from '../ui/forms.js';
+import { newPatient, newAppointment, sendTemplateModal } from '../ui/forms.js';
 
+// Each sort starts in the direction people expect: names A–Z, youngest first, latest
+// visit first, soonest booking first, newest patients first. Headers flip it.
 const SORTS = [
-  ['name', 'Name A–Z'],
-  ['recent', 'Recently added'],
-  ['last', 'Last visit'],
-  ['next', 'Next appointment'],
+  ['name', 'Name', 1],
+  ['age', 'Age', 1],
+  ['last', 'Last visit', -1],
+  ['next', 'Next appointment', 1],
+  ['recent', 'Newest patients', -1],
 ];
+const SORT_DIR = Object.fromEntries(SORTS.map(([k, , d]) => [k, d]));
 const PAGE = 30;
 let q = '';
 let consent = 'all';
 let clin = 'all';
 let tag = 'all';
-let sort = 'name';
+let sort = { key: 'name', dir: 1 };
+let due = false; // only patients whose yearly review is overdue
 let limit = PAGE;
 const selected = new Set();
 
@@ -57,6 +62,7 @@ export function patientsWithConsent(k) {
   q = '';
   clin = 'all';
   tag = 'all';
+  due = false;
   limit = PAGE;
   location.hash = '#/patients';
 }
@@ -73,7 +79,7 @@ export default {
           <select class="select select--auto" data-change="pt-clin" aria-label="Clinician"><option value="all">All clinicians</option>${db().clinicians.map(
             (c) => html`<option value="${c.id}" ${clin === c.id ? 'selected' : ''}>${c.name}</option>`,
           )}</select>
-          <select class="select select--auto" data-change="pt-sort" aria-label="Sort by">${SORTS.map(([k, l]) => html`<option value="${k}" ${sort === k ? 'selected' : ''}>Sort: ${l}</option>`)}</select>
+          <select class="select select--auto" name="pt-sort" data-change="pt-sort" aria-label="Sort by">${SORTS.map(([k, l]) => html`<option value="${k}" ${sort.key === k ? 'selected' : ''}>Sort: ${l}</option>`)}</select>
         </div>
         <div class="tagbar chips" data-region="tags"></div>
         <div class="bulkbar" data-region="bulk"></div>
@@ -86,23 +92,30 @@ export default {
       const t = now();
       const ql = q.trim().toLowerCase();
       const digits = ql.replace(/\D/g, '');
+      const dueSet = due ? new Set(recallsDue(t).map((p) => p.id)) : null;
       const list = db().patients.filter(
         (p) =>
           (consent === 'all' || p.consent === consent) &&
           (clin === 'all' || p.clinicianId === clin) &&
           (tag === 'all' || p.tags.includes(tag)) &&
+          (!dueSet || dueSet.has(p.id)) &&
           (!ql || fullName(p).toLowerCase().includes(ql) || p.email.toLowerCase().includes(ql) || (digits.length >= 3 && phoneDigits(p.phone).includes(digits))),
       );
-      const key =
-        sort === 'recent'
-          ? (p) => -p.createdAt
-          : sort === 'last'
-            ? (p) => -(lastVisit(p.id, t)?.start || 0)
-            : sort === 'next'
-              ? (p) => nextVisit(p.id, t)?.start ?? Infinity
-              : null;
-      if (!key) return list.sort((a, b) => `${a.last} ${a.first}`.localeCompare(`${b.last} ${b.first}`));
-      return list.map((p) => [key(p), p]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+      const val = {
+        name: (p) => `${p.last} ${p.first}`,
+        age: (p) => -p.dob,
+        last: (p) => lastVisit(p.id, t)?.start ?? null,
+        next: (p) => nextVisit(p.id, t)?.start ?? null,
+        recent: (p) => p.createdAt,
+      }[sort.key];
+      // Patients with nothing to sort by (no visit yet, nothing booked) stay at the end.
+      return list
+        .map((p) => [val(p), p])
+        .sort(([a], [b]) => {
+          if (a == null || b == null) return a == null ? (b == null ? 0 : 1) : -1;
+          return (typeof a === 'string' ? a.localeCompare(b) : a - b) * sort.dir;
+        })
+        .map((x) => x[1]);
     }
 
     function header() {
@@ -135,7 +148,7 @@ export default {
       const counts = Object.fromEntries(Object.keys(CONSENT).map((k) => [k, s.patients.filter((p) => p.consent === k).length]));
       setHTML(
         R('consent'),
-        html`<div class="seg">${[['all', 'All'], ...Object.entries(CONSENT).map(([k, d]) => [k, d.label])].map(
+        html`<div class="seg seg--scroll">${[['all', 'All'], ...Object.entries(CONSENT).map(([k, d]) => [k, d.label])].map(
           ([k, l]) => html`<button type="button" class="seg__btn ${consent === k ? 'is-active' : ''}" data-action="pt-consent" data-v="${k}">${l}${k !== 'all' ? html`<span class="seg__count">${counts[k]}</span>` : ''}</button>`,
         )}</div>`,
       );
@@ -147,6 +160,8 @@ export default {
               s.patients.filter((p) => p.tags.includes(k)).length
             }</span></button>`,
         ),
+        html`<span class="tagbar__sep" aria-hidden="true"></span>`,
+        html`<button type="button" class="chip chip--due ${due ? 'is-active' : ''}" data-action="pt-due" aria-pressed="${String(due)}" title="Yearly review more than 12 months ago">${icon('refresh', 13)} Recall due <span class="chip__count">${recallsDue().length}</span></button>`,
       ]);
     }
 
@@ -155,11 +170,16 @@ export default {
       const list = rows();
       const shown = list.slice(0, limit);
       const all = shown.length > 0 && shown.every((p) => selected.has(p.id));
+      const dueSet = new Set(recallsDue(t).map((p) => p.id));
+      const th = (k, label) => {
+        const on = sort.key === k;
+        return html`<th aria-sort="${on ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort ${on ? 'is-on' : ''} ${on && sort.dir > 0 ? 'is-asc' : ''}" data-action="pt-sort-col" data-k="${k}">${label}<span class="th-sort__ico">${icon('chevD', 13)}</span></button></th>`;
+      };
       setHTML(
         R('table'),
         html`<thead><tr>
           <th class="w-check"><input type="checkbox" class="checkbox" data-action="pt-check-all" ${all ? 'checked' : ''} aria-label="Select all shown" /></th>
-          <th>Patient</th><th>Age · sex</th><th>Tags</th><th>Clinician</th><th>Last visit</th><th>Next appointment</th><th>WhatsApp</th><th class="w-actions"><span class="sr-only">Actions</span></th>
+          ${th('name', 'Patient')}${th('age', 'Age · sex')}<th>Tags</th><th>Clinician</th>${th('last', 'Last visit')}${th('next', 'Next appointment')}<th>WhatsApp</th><th class="w-actions"><span class="sr-only">Actions</span></th>
         </tr></thead>
         <tbody>${
           shown.length
@@ -168,17 +188,23 @@ export default {
                 const nv = nextVisit(p.id, t);
                 return html`<tr class="pt-row ${selected.has(p.id) ? 'is-selected' : ''}" data-action="pt-open" data-id="${p.id}">
                   <td class="w-check"><label class="cell-check" data-action="pt-noop"><input type="checkbox" class="checkbox" data-action="pt-check" data-id="${p.id}" ${selected.has(p.id) ? 'checked' : ''} aria-label="Select ${fullName(p)}" /></label></td>
-                  <td><div class="cell-patient">${avatar(fullName(p), '', p.id)}<div class="col"><span class="cell-patient__name">${fullName(p)}</span><span class="cell-patient__sub">${p.phone}</span></div></div></td>
+                  <td><div class="cell-patient">${avatar(fullName(p), '', p.id)}<div class="col"><a class="cell-patient__name" href="#/patients/${p.id}">${fullName(p)}</a><span class="cell-patient__sub">${p.phone}</span></div></div></td>
                   <td class="nowrap">${age(p.dob, t)} · ${p.sex}</td>
                   <td><div class="row wrap tight">${p.tags.length ? tagPills(p, true) : html`<span class="faint">—</span>`}</div></td>
                   <td class="nowrap">${clinician(p.clinicianId)?.short}</td>
                   <td class="nowrap">${lv ? date(lv.start) : html`<span class="faint">—</span>`}</td>
-                  <td class="nowrap">${nv ? html`<div class="col"><span>${shortDay(nv.start)}, ${time(nv.start)}</span>${statusPill(nv)}</div>` : html`<span class="faint">Not booked</span>`}</td>
+                  <td class="nowrap">${
+                    nv
+                      ? html`<div class="cell-next"><div class="col"><span class="strong">${shortDay(nv.start)}</span><span class="cell-patient__sub">${time(nv.start)}</span></div>${statusPill(nv)}</div>`
+                      : dueSet.has(p.id)
+                        ? pill('Recall due', 'amber', { sm: true, ico: 'refresh' })
+                        : html`<span class="faint">Not booked</span>`
+                  }</td>
                   <td>${consentPill(p)}</td>
-                  <td class="w-actions"><button type="button" class="btn btn--icon btn--ghost btn--sm" data-action="pt-message" data-id="${p.id}" title="Open WhatsApp chat" aria-label="Message ${p.first}">${icon('wa', 17)}</button></td>
+                  <td class="w-actions"><div class="row-acts"><button type="button" class="btn btn--icon btn--ghost btn--sm" data-action="pt-message" data-id="${p.id}" title="Open WhatsApp chat" aria-label="Message ${p.first} on WhatsApp">${icon('wa', 17)}</button><button type="button" class="btn btn--icon btn--ghost btn--sm" data-action="pt-row-menu" data-id="${p.id}" aria-label="More for ${p.first}">${icon('more', 17)}</button></div></td>
                 </tr>`;
               })
-            : html`<tr><td colspan="9">${empty('No patients match', 'Try a different search or filter.', 'users')}</td></tr>`
+            : html`<tr><td colspan="9">${empty('No patients match', 'Try a different search or filter.', 'users', html`<button type="button" class="btn btn--sm" style="margin-top:10px" data-action="pt-clear">Clear filters</button>`)}</td></tr>`
         }</tbody>`,
       );
       setHTML(
@@ -226,6 +252,60 @@ export default {
         'pt-tag': (el) => {
           tag = el.dataset.v;
           reset();
+        },
+        'pt-due': () => {
+          due = !due;
+          reset();
+        },
+        'pt-clear': () => {
+          q = '';
+          consent = 'all';
+          clin = 'all';
+          tag = 'all';
+          due = false;
+          root.querySelector('[data-input="pt-search"]').value = '';
+          root.querySelector('[data-change="pt-clin"]').value = 'all';
+          reset();
+        },
+        'pt-sort-col': (el) => {
+          const k = el.dataset.k;
+          sort = sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: SORT_DIR[k] };
+          root.querySelector('[data-change="pt-sort"]').value = k;
+          table();
+          root.querySelector(`[data-action="pt-sort-col"][data-k="${k}"]`)?.focus();
+        },
+        'pt-row-menu': (el) => {
+          const p = patient(el.dataset.id);
+          if (!p) return;
+          const dueNow = recallsDue().some((x) => x.id === p.id);
+          openPopover(
+            el,
+            html`<div class="menu">
+              <button type="button" class="menu__item" data-action="pt-m-book" data-id="${p.id}">${icon('calendarPlus', 15)} Book appointment</button>
+              <button type="button" class="menu__item" data-action="pt-m-template" data-id="${p.id}">${icon('template', 15)} Send template</button>
+              ${dueNow && p.consent === 'opted_in' ? html`<button type="button" class="menu__item" data-action="pt-m-recall" data-id="${p.id}">${icon('refresh', 15)} Send recall</button>` : ''}
+              <a class="menu__item" href="#/patients/${p.id}">${icon('user', 15)} Open record</a>
+              <div class="menu__sep"></div>
+              <button type="button" class="menu__item" data-action="pt-m-copy" data-id="${p.id}">${icon('copy', 15)} Copy phone</button>
+              <a class="menu__item" href="https://wa.me/${phoneDigits(p.phone)}" target="_blank" rel="noopener noreferrer">${icon('external', 15)} Open in WhatsApp</a>
+            </div>`,
+            {
+              align: 'end',
+              width: 220,
+              handlers: {
+                click: {
+                  'pt-m-book': (b) => newAppointment({ patientId: b.dataset.id }),
+                  'pt-m-template': (b) => sendTemplateModal([b.dataset.id]),
+                  'pt-m-recall': (b) => sendTemplateModal([b.dataset.id], 'annual_review_due'),
+                  'pt-m-copy': (b) =>
+                    navigator.clipboard?.writeText(patient(b.dataset.id).phone).then(
+                      () => toast('Number copied'),
+                      () => toast('Could not copy the number', { tone: 'warn' }),
+                    ),
+                },
+              },
+            },
+          );
         },
         'pt-more': () => {
           limit += PAGE;
@@ -280,7 +360,7 @@ export default {
           reset();
         },
         'pt-sort': (el) => {
-          sort = el.value;
+          sort = { key: el.value, dir: SORT_DIR[el.value] };
           table();
         },
       },

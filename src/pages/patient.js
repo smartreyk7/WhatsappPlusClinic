@@ -2,11 +2,11 @@ import { html, setHTML, onAll, keepInputs } from '../core/dom.js';
 import { icon } from '../core/icons.js';
 import { db } from '../core/store.js';
 import { now } from '../core/clock.js';
-import { time, date, dateY, shortDay, monthYear, age, chatTime, phoneDigits, MIN, DAY } from '../core/format.js';
+import { time, date, dateY, shortDay, weekday, monthYear, age, chatTime, phoneDigits, plural, MIN, DAY } from '../core/format.js';
 import { patient, clinician, fullName, apptsFor, conversationFor, lastVisit, nextVisit, upcoming, windowLeft, authorName } from '../core/select.js';
-import { ensureConversation, setConsent, setTag, addPatientNote, setApptStatus } from '../core/ops.js';
+import { ensureConversation, setConsent, setTag, addPatientNote, setApptStatus, sendReminderFor } from '../core/ops.js';
 import { avatar, pill, empty, tagPills, statusPill, ticks } from '../core/ui.js';
-import { TAGS, CONSENT } from '../data/defs.js';
+import { TAGS, CONSENT, REMINDER_STATE } from '../data/defs.js';
 import { enter } from '../core/anim.js';
 import { setHeader } from '../ui/shell.js';
 import { toast } from '../ui/toast.js';
@@ -15,6 +15,41 @@ import { newAppointment, newPatient, sendTemplateModal, apptDrawer } from '../ui
 
 let tl = 'all';
 const SEX = { F: 'Female', M: 'Male', X: 'Other' };
+const YEAR = 365 * DAY;
+
+/**
+ * Where the patient stands with their yearly review: booked, overdue, due soon, or later.
+ * A review falls due twelve months after the last check-up, the same rule as Recalls due.
+ */
+function recallBlock(p, t) {
+  const booked = upcoming(p.id, t).find((a) => a.type === 'Annual check-up');
+  const box = (tone, ico, title, sub, acts = '') =>
+    html`<div class="recall ${tone}"><span class="recall__ico">${icon(ico, 16)}</span><div class="recall__text"><div class="recall__title">${title}</div><div class="recall__sub">${sub}</div></div>${acts ? html`<div class="recall__acts">${acts}</div>` : ''}</div>`;
+  const bookBtn = html`<button type="button" class="btn btn--xs" data-action="pf-book-review">${icon('calendarPlus', 13)} Book check-up</button>`;
+  if (booked) return box('is-booked', 'calendar', `Yearly review booked for ${shortDay(booked.start)}`, `${time(booked.start)} with ${clinician(booked.clinicianId).short}`);
+  if (!p.lastCheckup) return box('', 'refresh', 'No yearly review on file', `${p.first} hasn't had a check-up here yet.`, bookBtn);
+  const dueAt = p.lastCheckup + YEAR;
+  // Dates in another year carry the year, so an old due date can't be read as an upcoming one.
+  const when = (x) => (new Date(x).getFullYear() === new Date(t).getFullYear() ? date(x) : dateY(x));
+  const days = Math.ceil((dueAt - t) / DAY);
+  const conv = conversationFor(p.id);
+  const sent = conv?.messages.filter((m) => m.template === 'annual_review_due' && m.at >= dueAt - 30 * DAY).pop();
+  const tplOk = db().templates.some((x) => x.name === 'annual_review_due' && x.status === 'approved');
+  const sendBtn =
+    p.consent === 'opted_in' && tplOk
+      ? html`<button type="button" class="btn btn--xs btn--wa" data-action="pf-recall">${icon('send', 12)} ${sent ? 'Send again' : 'Send recall'}</button>`
+      : '';
+  if (days <= 0)
+    return box(
+      'is-late',
+      'refresh',
+      `Yearly review overdue since ${when(dueAt)}`,
+      sent ? `Recall sent ${when(sent.at)}, nothing booked yet` : `${-days === 0 ? 'Due today' : `${plural(-days, 'day')} overdue`}`,
+      [sendBtn, bookBtn],
+    );
+  if (days <= 30) return box('', 'refresh', `Yearly review due ${when(dueAt)}`, sent ? `In ${plural(days, 'day')} · recall sent ${when(sent.at)}` : `In ${plural(days, 'day')}`, [sendBtn, bookBtn]);
+  return box('', 'refresh', `Next yearly review ${dateY(dueAt)}`, `Last check-up ${dateY(p.lastCheckup)}`);
+}
 
 export default {
   mount(root, params) {
@@ -31,7 +66,7 @@ export default {
       const t = now();
       const conv = conversationFor(p.id);
       const visits = apptsFor(p.id);
-      const recent = visits.filter((a) => a.start > t - 84 * DAY && a.start <= t);
+      const recent = visits.filter((a) => a.start > t - YEAR && a.start <= t);
       const lv = lastVisit(p.id, t);
       const nv = nextVisit(p.id, t);
       const up = upcoming(p.id, t);
@@ -70,8 +105,8 @@ export default {
           <section class="card" data-anim>
             <header class="card__head"><h2 class="card__title grow">Contact</h2><button type="button" class="btn btn--xs btn--ghost" data-action="pf-edit">${icon('edit', 13)} Edit</button></header>
             <div class="card__body"><dl class="dl">
-              <dt>${icon('phone', 15)} Mobile</dt><dd><span class="row tight" style="justify-content:flex-end">${p.phone}<button type="button" class="btn btn--xs btn--ghost btn--icon" data-action="pf-copy" title="Copy number" aria-label="Copy number">${icon('copy', 13)}</button></span></dd>
-              <dt>${icon('mail', 15)} Email</dt><dd>${p.email || '—'}</dd>
+              <dt>${icon('phone', 15)} Mobile</dt><dd><span class="row tight" style="justify-content:flex-end"><a class="dl-link" href="tel:+${phoneDigits(p.phone)}">${p.phone}</a><button type="button" class="btn btn--xs btn--ghost btn--icon" data-action="pf-copy" title="Copy number" aria-label="Copy number">${icon('copy', 13)}</button></span></dd>
+              <dt>${icon('mail', 15)} Email</dt><dd class="dl-clip">${p.email ? html`<a class="dl-link" href="mailto:${p.email}" title="${p.email}">${p.email}</a>` : '—'}</dd>
               <dt>${icon('pin', 15)} City</dt><dd>${p.city || '—'}</dd>
               <dt>${icon('globe', 15)} Language</dt><dd>${p.language}</dd>
               <dt>${icon('stethoscope', 15)} Clinician</dt><dd>${clin?.name}</dd>
@@ -82,14 +117,14 @@ export default {
             <div class="card__body col" style="gap:12px">
               <div><div class="side-sec__title">Conditions</div>${p.conditions.length ? html`<div class="row wrap tight">${p.conditions.map((c) => pill(c, 'violet'))}</div>` : html`<p class="muted small">None recorded.</p>`}</div>
               <div><div class="side-sec__title">Allergies</div>${p.allergies.length ? html`<div class="row wrap tight">${p.allergies.map((c) => pill(c, 'red', { ico: 'alert' }))}</div>` : html`<p class="muted small">No known allergies.</p>`}</div>
-              <div><div class="side-sec__title">Last check-up</div><p class="small strong">${p.lastCheckup ? dateY(p.lastCheckup) : 'None on file'}</p></div>
+              <div><div class="side-sec__title">Yearly review</div>${recallBlock(p, t)}</div>
             </div>
           </section>
         </aside>
 
         <div class="profile__main">
           <section class="stats" data-anim>
-            <div class="stat"><div class="stat__label">Visits · 12 weeks</div><div class="stat__value tnum">${recent.filter((a) => a.status === 'done').length}</div></div>
+            <div class="stat"><div class="stat__label">Visits · 12 months</div><div class="stat__value tnum">${recent.filter((a) => a.status === 'done').length}</div></div>
             <div class="stat"><div class="stat__label">No-shows</div><div class="stat__value tnum">${visits.filter((a) => a.status === 'no_show').length}</div></div>
             <div class="stat"><div class="stat__label">Last visit</div><div class="stat__value" style="font-size:20px">${lv ? date(lv.start) : '—'}</div><div class="stat__note">${lv ? `${Math.round((t - lv.start) / DAY)} days ago` : 'No visits yet'}</div></div>
             <div class="stat"><div class="stat__label">Next visit</div><div class="stat__value" style="font-size:20px">${nv ? shortDay(nv.start) : '—'}</div><div class="stat__note">${nv ? `${time(nv.start)} · ${clinician(nv.clinicianId).short}` : 'Nothing booked'}</div></div>
@@ -99,18 +134,30 @@ export default {
             <section class="card" data-anim>
               <header class="card__head"><span class="card__icon">${icon('calendar', 16)}</span><h2 class="card__title grow">Upcoming</h2><button type="button" class="btn btn--xs" data-action="pf-book">${icon('plus', 13)} Book</button></header>
               ${up.length
-                ? up.slice(0, 4).map(
-                    (a) => html`<div class="upc">
-                      <div class="upc__date"><span>${new Date(a.start).toLocaleDateString('en-US', { month: 'short' })}</span><b>${new Date(a.start).getDate()}</b></div>
-                      <button type="button" class="grow col" style="background:none;border:0;padding:0;text-align:left" data-action="pf-appt" data-id="${a.id}">
-                        <span class="strong small">${a.type} · ${time(a.start)}</span>
-                        <span class="muted small">${clinician(a.clinicianId).name} · ${a.reason}</span>
-                      </button>
-                      ${statusPill(a)}
-                      <button type="button" class="btn btn--xs btn--ghost btn--icon" data-action="pf-resched" data-id="${a.id}" title="Reschedule" aria-label="Reschedule">${icon('calendar', 14)}</button>
-                      <button type="button" class="btn btn--xs btn--ghost btn--icon" data-action="pf-cancel" data-id="${a.id}" title="Cancel" aria-label="Cancel appointment">${icon('x', 14)}</button>
-                    </div>`,
-                  )
+                ? up.slice(0, 4).map((a) => {
+                    const c = clinician(a.clinicianId);
+                    const rem = a.reminder ? REMINDER_STATE[a.reminder.state] : null;
+                    return html`<div class="upc">
+                      <div class="upc__date"><span>${new Date(a.start).toLocaleDateString('en-US', { month: 'short' })}</span><b>${new Date(a.start).getDate()}</b><span>${weekday(a.start)}</span></div>
+                      <div class="upc__body">
+                        <button type="button" class="upc__main" data-action="pf-appt" data-id="${a.id}">
+                          <span class="upc__title"><span class="strong">${a.type}</span>${statusPill(a)}</span>
+                          <span class="muted small">${time(a.start)} – ${time(a.start + a.dur * MIN)} · ${c.short} · ${c.room}</span>
+                        </button>
+                        <div class="upc__rem">${
+                          rem
+                            ? html`${icon('wa', 13)}<span>Reminder</span>${pill(rem.label, rem.tone, { sm: true })}<span class="muted">${chatTime(a.reminder.sentAt, t)}</span>`
+                            : html`${icon('clock', 13)}<span class="muted">No reminder yet</span>${
+                                p.consent === 'opted_in' ? html`<button type="button" class="btn btn--xs btn--wa" data-action="pf-remind" data-id="${a.id}">${icon('send', 12)} Send reminder</button>` : ''
+                              }`
+                        }</div>
+                      </div>
+                      <div class="upc__acts">
+                        <button type="button" class="btn btn--xs btn--ghost btn--icon" data-action="pf-resched" data-id="${a.id}" title="Reschedule" aria-label="Reschedule">${icon('calendar', 14)}</button>
+                        <button type="button" class="btn btn--xs btn--ghost btn--icon" data-action="pf-cancel" data-id="${a.id}" title="Cancel" aria-label="Cancel appointment">${icon('x', 14)}</button>
+                      </div>
+                    </div>`;
+                  })
                 : empty('No upcoming visits', `Book ${p.first}'s next visit and confirm it on WhatsApp.`, 'calendar')}
             </section>
 
@@ -166,27 +213,32 @@ export default {
       const list = all.filter((i) => tl === 'all' || i.kind === tl);
       const row = (ico, tone, title, sub, right) =>
         html`<div class="tl"><span class="tl__ico ${tone ? `is-${tone}` : ''}">${icon(ico, 15)}</span><div style="min-width:0"><div class="tl__title">${title}</div>${sub ? html`<div class="tl__sub">${sub}</div>` : ''}</div><div class="tl__right">${right}</div></div>`;
+      const item = (i) => {
+        if (i.kind === 'visits') {
+          const a = i.a;
+          return row(
+            'calendar',
+            a.status === 'no_show' ? 'red' : a.status === 'done' ? 'indigo' : '',
+            html`<button type="button" class="link" style="color:inherit" data-action="pf-appt" data-id="${a.id}">${a.type} with ${clinician(a.clinicianId).short}</button>`,
+            a.reason,
+            html`<span>${date(a.start)}, ${time(a.start)}</span>${statusPill(a)}`,
+          );
+        }
+        if (i.kind === 'messages') {
+          const m = i.m;
+          const title = m.dir === 'in' ? `${patient(id).first} wrote` : m.template ? `Template ${m.template} sent` : m.auto ? 'Automatic reply sent' : `${authorName(m.authorId)} replied`;
+          return row(m.dir === 'in' ? 'inbox' : 'wa', 'green', title, m.text, html`<span>${date(m.at)}, ${time(m.at)}</span>`);
+        }
+        return row('note', 'amber', `Note by ${authorName(i.n.authorId)}${i.n.chat ? ' (in chat)' : ''}`, i.n.text, html`<span>${date(i.at)}, ${time(i.at)}</span>`);
+      };
       setHTML(
         root.querySelector('[data-region="timeline"]'),
         list.length
           ? [
-              ...list.slice(0, tlLimit).map((i) => {
-                if (i.kind === 'visits') {
-                  const a = i.a;
-                  return row(
-                    'calendar',
-                    a.status === 'no_show' ? 'red' : a.status === 'done' ? 'indigo' : '',
-                    html`<button type="button" class="link" style="color:inherit" data-action="pf-appt" data-id="${a.id}">${a.type} with ${clinician(a.clinicianId).short}</button>`,
-                    a.reason,
-                    html`<span>${date(a.start)}, ${time(a.start)}</span>${statusPill(a)}`,
-                  );
-                }
-                if (i.kind === 'messages') {
-                  const m = i.m;
-                  const title = m.dir === 'in' ? `${patient(id).first} wrote` : m.template ? `Template ${m.template} sent` : m.auto ? 'Automatic reply sent' : `${authorName(m.authorId)} replied`;
-                  return row(m.dir === 'in' ? 'inbox' : 'wa', 'green', title, m.text, html`<span>${date(m.at)}, ${time(m.at)}</span>`);
-                }
-                return row('note', 'amber', `Note by ${authorName(i.n.authorId)}${i.n.chat ? ' (in chat)' : ''}`, i.n.text, html`<span>${date(i.at)}, ${time(i.at)}</span>`);
+              ...list.slice(0, tlLimit).map((i, n, arr) => {
+                const month = monthYear(i.at);
+                const head = n === 0 || monthYear(arr[n - 1].at) !== month ? html`<div class="tl-month">${month}</div>` : '';
+                return html`${head}${item(i)}`;
               }),
               list.length > tlLimit ? html`<div style="padding:12px 0;text-align:center"><button type="button" class="btn btn--sm" data-action="pf-tl-more">Show more</button></div>` : '',
             ]
@@ -258,6 +310,12 @@ export default {
           );
         },
         'pf-template': () => sendTemplateModal([id]),
+        'pf-recall': () => sendTemplateModal([id], 'annual_review_due'),
+        'pf-book-review': () => newAppointment({ patientId: id, type: 'Annual check-up' }),
+        'pf-remind': (el) => {
+          const why = sendReminderFor(el.dataset.id);
+          toast(why || `Reminder sent to ${patient(id).first}`, why ? { tone: 'warn' } : {});
+        },
       },
       change: {
         'pf-consent': (el) => {
