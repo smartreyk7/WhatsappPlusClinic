@@ -20,6 +20,7 @@ import {
   submitTemplate,
   sendBroadcast,
   setApptStatus,
+  sendReminderFor,
   uid,
 } from '../core/ops.js';
 import { TYPES, TYPE_MINS, REASONS, TAGS, CONSENT, LANGUAGES, TEMPLATE_CATEGORY, PARAM_LABELS, STATUS, SOURCES, REMINDER_STATE } from '../data/defs.js';
@@ -791,6 +792,12 @@ export function apptDrawer(id) {
           m.close();
           location.hash = `#/inbox/${ensureConversation(a.patientId)}`;
         },
+        'dr-remind': () => {
+          const a = find();
+          const why = a ? sendReminderFor(id) : 'That appointment no longer exists.';
+          if (why) toast(why, { tone: 'warn' });
+          else toast(`Reminder sent to ${patient(a.patientId)?.first || 'the patient'} on WhatsApp`);
+        },
       },
     },
     onClose: () => off?.(),
@@ -809,6 +816,8 @@ export function apptDrawer(id) {
     const c = clinician(a.clinicianId);
     const t = now();
     const rs = a.reminder ? REMINDER_STATE[a.reminder.state] : null;
+    const end = a.start + a.dur * MIN;
+    const canRemind = (a.status === 'booked' || a.status === 'confirmed') && a.start > t && p.consent === 'opted_in';
     m.setBody(html`
       <div class="row" style="gap:12px;margin-bottom:16px">
         ${avatar(fullName(p), 'lg', p.id)}
@@ -816,17 +825,22 @@ export function apptDrawer(id) {
         ${statusPill(a)}
       </div>
       ${p.allergies.length ? html`<div class="banner banner--red" style="margin-bottom:14px">${icon('alert', 16)} Allergies: ${p.allergies.join(', ')}</div>` : ''}
+      <div class="ad-tiles">
+        <div class="ad-tile"><span class="ad-tile__k">${icon('calendar', 14)} ${sameDay(a.start, t) ? 'Today' : shortDay(a.start)}</span><b class="ad-tile__v">${time(a.start)} – ${time(end)}</b><span class="ad-tile__s">${a.dur} minutes</span></div>
+        <div class="ad-tile"><span class="ad-tile__k">${icon('user', 14)} With</span><b class="ad-tile__v">${c.short}</b><span class="ad-tile__s">${c.room}</span></div>
+      </div>
       <dl class="dl">
-        <dt>${icon('calendar', 15)} When</dt><dd>${shortDay(a.start)} · ${time(a.start)}–${time(a.start + a.dur * MIN)}</dd>
-        <dt>${icon('user', 15)} With</dt><dd>${c.name} · ${c.room}</dd>
         <dt>${icon('stethoscope', 15)} Visit</dt><dd>${a.type}${a.reason ? ` · ${a.reason}` : ''}</dd>
         <dt>${icon('link', 15)} Booked via</dt><dd>${SOURCES[a.source]?.label || '—'}</dd>
-        <dt>${icon('wa', 15)} Reminder</dt><dd>${
+        <dt>${icon('wa', 15)} WhatsApp</dt><dd>${consentPill(p)}</dd>
+        <dt>${icon('send', 15)} Reminder</dt><dd>${
           rs ? html`${pill(rs.label, rs.tone)} <span class="muted small">${rel(a.reminder.sentAt, t)}</span>` : html`<span class="muted">${p.consent === 'opted_in' ? 'Not sent yet' : 'Not on WhatsApp'}</span>`
         }</dd>
         ${a.arrivedAt ? html`<dt>${icon('login', 15)} Arrived</dt><dd>${time(a.arrivedAt)}</dd>` : ''}
         ${a.finishedAt ? html`<dt>${icon('check', 15)} Finished</dt><dd>${time(a.finishedAt)}</dd>` : ''}
-      </dl>`);
+      </dl>
+      ${canRemind ? html`<button type="button" class="btn btn--sm btn--wa-soft ad-remind" data-action="dr-remind">${icon('send', 15)} ${a.reminder ? 'Remind again' : 'Send reminder'}</button>` : ''}
+      <a class="side-link ad-link" href="#/patients/${p.id}" data-close>${icon('user', 15)} Open patient record ${icon('chevR', 15)}</a>`);
     const acts = [];
     const isToday = sameDay(a.start, t);
     if (a.status === 'booked') acts.push(button('confirmed', 'check', 'Mark confirmed'));

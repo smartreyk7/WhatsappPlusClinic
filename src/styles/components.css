@@ -431,6 +431,13 @@
 .dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 11px 16px; font-size: 13px; }
 .dl dt { display: flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 600; white-space: nowrap; }
 .dl dd { min-width: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.ad-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+.ad-tile { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 11px 12px; border: 1px solid var(--line-soft); border-radius: var(--r); background: var(--surface-2); }
+.ad-tile__k { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 650; }
+.ad-tile__v { overflow: hidden; font-family: var(--display); font-size: 16px; font-weight: 650; letter-spacing: -0.01em; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ad-tile__s { overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.ad-remind { margin-top: 16px; }
+.side-link.ad-link { margin-top: 18px; }
 
 /* Banners */
 .banner { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-radius: var(--r); font-size: 13px; font-weight: 600; }

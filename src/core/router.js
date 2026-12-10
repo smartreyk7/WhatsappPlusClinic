@@ -19,6 +19,8 @@ const routes = [
   ['/patients', patients],
   ['/patients/:id', patientPage],
   ['/schedule', schedule],
+  ['/schedule/:date', schedule],
+  ['/schedule/:date/:view', schedule],
   ['/campaigns', campaigns],
   ['/reports', reports],
   ['/settings', settings],
