@@ -1,0 +1,768 @@
+# WhatsappPlus Clinic: development plan
+
+This file is the source of truth for building the app: what it is, where it stands, how it is
+built, how every change is made and checked, and what comes next. The `/clinicdev` command
+reads it before each task and writes progress back into it, so keep it current.
+
+Last updated 2026-12-10, after commit `dac4654`.
+
+## Contents
+
+1. [How to use this plan](#1-how-to-use-this-plan)
+2. [What we are building](#2-what-we-are-building)
+3. [Where it stands](#3-where-it-stands)
+4. [How the app is built](#4-how-the-app-is-built)
+5. [Conventions and known traps](#5-conventions-and-known-traps)
+6. [Design system](#6-design-system)
+7. [How a task is done](#7-how-a-task-is-done)
+8. [Quality gate](#8-quality-gate)
+9. [Git, the public demo and local-only files](#9-git-the-public-demo-and-local-only-files)
+10. [Roadmap](#10-roadmap)
+11. [Open decisions](#11-open-decisions)
+12. [Progress log](#12-progress-log)
+
+## 1. How to use this plan
+
+| Command | What happens |
+|---|---|
+| `/clinicdev` or `/clinicdev next` | Takes the next ready task from the roadmap, builds it, checks it, records it, reports. |
+| `/clinicdev status` | Shows progress per phase, the next task and what waits on a decision. Changes nothing. |
+| `/clinicdev H3` | Works on that task. |
+| `/clinicdev phase 1` or `/clinicdev next 3` | Works through several tasks in order, checking each, stopping at the first decision or failure. |
+| `/clinicdev compare <module>` | Compares a module with the reference demo and builds what is missing (section 7). |
+| `/clinicdev <anything else>` | A new request: it is placed in the roadmap (an existing task or a new one), then built. |
+| `/clinicdev ship` | Commits, pushes and redeploys the public demo (section 9). Only this, or the owner saying so, ships. |
+
+`.claude/skills/clinicdev/scripts/plan-status.mjs` prints the same status from the command line.
+
+Task lines follow one format so the status script can read them:
+
+```
+- [ ] **H3** Short title · M
+  - Why: what is wrong or missing, and who it hurts.
+  - Do: the change, naming files where known.
+  - Done when: what can be checked in the running app.
+  - Needs: D4            (only when a decision must come first)
+```
+
+Marks: `[ ]` open, `[~]` in progress, `[x]` done, `[-]` dropped (with a reason). Sizes: S is under
+two hours, M about half a day, L a day or more. New tasks take the next free number in their
+phase. Decisions in section 11 use the same marks: `[ ]` open, `[x]` decided. `Needs:` can name
+decisions (D4) and other tasks (B1); a task is ready once all of them are decided or done.
+
+## 2. What we are building
+
+**WhatsappPlus+** is a clinic CRM where the front desk runs the day around WhatsApp: the inbox,
+patients, the schedule, reminders, broadcasts, reports and settings, in one place.
+
+- **Who uses it.** Front-desk staff live in Today, Inbox and Schedule all day. The practice
+  manager (an admin) owns Settings, Campaigns and Reports. Clinicians look at their own day and
+  their patients.
+- **What it is today.** A front-end demo. Everything runs in the browser on generated data for
+  "Riverbend Family Practice": 480 patients, about 6,300 visits (roughly twelve weeks back and
+  several ahead), five clinicians, conversations and nine message templates, saved in
+  localStorage. The clock starts at 10:30 each day, and demo patients write in every minute or
+  two.
+- **The goal.** First, a demo that behaves like the real product end to end: every button does
+  what it says against the data. Then a production service on the WhatsApp Cloud API (phases 4
+  and 5).
+- **Principles.**
+  1. Real behaviour, not mockups. If something needs a server, the screen says so.
+  2. WhatsApp rules are respected: consent, the 24-hour reply window, approved templates outside
+     it, and opt-out.
+  3. Clinical details stay out of WhatsApp.
+  4. Daily front-desk jobs take the fewest clicks.
+  5. One design system (section 6).
+- **Reference.** The licensed Tend demo, <https://demo.codeandchill.store/tend/> ("© 2026 Hasib
+  (OVERSHOOT)"), sets a feature and quality bar only. Never copy its code, CSS, assets or look.
+  All seven modules have been compared with it and match or exceed it (phase 0).
+- **Where it lives.**
+  - Repo: <https://github.com/smartreyk7/WhatsappPlusClinic> (`main`).
+  - Public demo: <https://smartreyk7.github.io/WhatsappPlusClinic/> (the `gh-pages` branch).
+
+## 3. Where it stands
+
+| Module | Route | What it does today | Built in |
+|---|---|---|---|
+| Shell | all | Sidebar with unread badge and WhatsApp status; top bar with Ctrl/⌘K search (pages, actions, patients, chats), the demo clock and clinic-day progress, waiting count, theme toggle, notifications (latest 12, mark all read) and a New menu. | `b01efb7` |
+| Today | `#/today` | A dashboard whose cards can be dragged, resized and reset (layout saved). Visit stats; front-desk board (expected → waiting → with clinician → seen) with check in, call in, finish and no-show, each with undo; WhatsApp queue; clinicians' day with click-to-book; tomorrow's reminders; visits trend; recalls due; clinician load; team activity. | `b01efb7` |
+| Inbox | `#/inbox`, `#/inbox/:id` | Stats; All, Unread, Mine, Unassigned and Resolved filters; search by name, phone, text or label; triage view when no chat is open. Thread with day and new-message dividers, 24-hour window bar, template and automatic-reply tags, delivery ticks. Composer with reply and internal-note modes, quick replies and a template sheet ("/"). Assign, labels, resolve, pin, mark unread, copy phone, open in WhatsApp. Side panel: next visit (send reminder, reschedule), booking, last visit, clinical details (hidden by the privacy setting), team notes. Demo patients write in and answer; auto-replies and opt-out words apply. | `b01efb7`, `00a4304` |
+| Patients | `#/patients` | Stats; search; consent and clinician filters; sort menu and sortable headers; tag chips and a Recall due chip; selection with bulk template, tag and export; row menu (book, template, recall, record, copy phone, WhatsApp); CSV export; new patient. | `d9f2a05` |
+| Patient record | `#/patients/:id` | Identity card with tags, allergy banner and consent; contact links; clinical summary with the yearly-review recall block (send recall, book check-up); stats; upcoming visits with reminder status and Send reminder; WhatsApp panel; timeline grouped by month with filters and notes. | `d9f2a05` |
+| Schedule | `#/schedule/:date/:view` | Day view (a column per clinician) and week view (clinician lanes per day, booked share per day). Drag to move, drag the bottom edge to resize, click free time to book, all with conflict, hours and lunch checks. Clinician filters, show cancelled, colour key, keys ← → T D W. Reminders for the next working day. To rebook list with next free times. CSV run sheet. Appointment drawer with status actions. | `8442555`, `dac4654` |
+| Campaigns | `#/campaigns…` | Broadcasts (draft, scheduled, sending, sent; send now, schedule, unschedule, duplicate, delete; delivery stats) and templates (Meta-style statuses, usage, resubmit, delete). Broadcast composer page (template, audience with live counts, variables, schedule, preview). Template editor page (category rules, variables, buttons, live preview, submit and simulated review). | `0dc7d4d` |
+| Reports | `#/reports` | Four- or twelve-week calendar periods compared with the weeks before. No-show rate with and without a reminder, reminder funnel, visits per week, visit mix, busiest-hours heatmap, booking channels, sortable clinician table (opens their week), inbox health (labels open a search). Details dialogs with tables and CSV; Export menu with four CSVs. | `0dc7d4d` |
+| Settings | `#/settings/:section` | Summary tiles; every field saves as it changes ("Saved at …"). Clinic details and WhatsApp profile preview, opening hours. WhatsApp connection, webhook, go-live checklist, developer code samples, Demo patients switch. Reminders: ruler, first reminder, second-reminder nudge, buttons, missed-appointment message, preview, Nudge now. Auto-replies with live previews and a tester. Team with rooms, days and edit. Privacy rules and consent breakdown. Appearance with a colour key. Data: backup, CSVs, restore and reset. | `0dc7d4d`, `00a4304` |
+| Demo engine | none | Seeded data per day (fixed random seed), `upgrade()` for saved data, demo clock, delivery ticks, reminder outcomes, broadcast scheduler, demo patients (`src/core/sim.js`), restore with date shift. | all of the above |
+
+Known gaps (each is a task in phase 1):
+- Dialogs and drawers stay open after the page changes.
+- A full browser storage fails without saying so.
+- "Keep conversations for" and the clinic time zone are stored but not used.
+- Patients is a sideways-scrolling table on phones.
+- Admins and Members can do the same things.
+- "Send test message" only shows a toast.
+- There are no automated tests.
+- The README is a single title line.
+
+## 4. How the app is built
+
+**Stack.** Plain JavaScript ES modules, Vite 6, GSAP 3 for animation. No framework and no
+backend yet. Node 18 or later for tooling.
+
+**Run it.**
+- `node scripts/start-local-app.js` (or `npm run local:start`) starts Vite in the background on
+  <http://localhost:5173>, with logs in `.runtime/`.
+- `node scripts/stop-local-app.js` stops it.
+- `npx vite` runs it in the foreground.
+- `npx vite build` writes `dist/` with `base: './'`. Delete `dist/` after a local check.
+
+**Where things are.**
+
+| Path | Responsibility |
+|---|---|
+| `index.html` | Shell markup, fonts, theme applied before first paint, `#app`, `#overlay-root`, `#toast-root`. |
+| `src/main.js` | Start-up: prefs, clock, store, router. The broadcast scheduler and new demo-patient messages run in one tab only (Web Lock `wpp:scheduler`). |
+| `src/config.js` | Brand, locale, demo day start (10:30). |
+| `src/core/store.js` | The single state object: `db()`, `update(fn)`, `subscribe`, `reset`, `exportJSON`, `checkBackup`, `replaceAll`. Saves to `wpp:data:v1` (debounced 300 ms); adopts other tabs' saves; shifts dates when opened on a later day. |
+| `src/core/select.js` | Read helpers with indexes cached per revision, and the WhatsApp rules: `canMessage`, `windowLeft`, `waitingOnUs`, `isOptOut`, `autoRepliesFor`, `openAt`, `toRebook`, `nextOpenSlot`, `recallsDue`… |
+| `src/core/ops.js` | Every write. Returns undo functions where the UI offers Undo. Delivery simulation, reminders and nudges, the missed-visit message, broadcasts, templates, `receiveMessage` (the webhook-shaped entry point). |
+| `src/core/sim.js` | Demo patients: replies to staff messages, new arrivals every 70–150 s. |
+| `src/core/router.js` | Hash routes → page modules; `refresh` on every store change (one per animation frame); `update` when only the params change. |
+| `src/core/dom.js` | `html` tagged template (escapes), `raw`, `setHTML`, `keepInputs`, delegated events `on`/`onAll`. |
+| `src/core/{clock,format,prefs,activity,anim,icons,ui,download}.js` | Demo clock, date and number formats, appearance prefs, team activity log, motion, icons, small UI atoms (`pill`, `stat`, `avatar`…), CSV download. |
+| `src/ui/` | Shell, overlays (modal, drawer, popover, confirm), toasts, forms (appointment, patient, template send, invite, connect), charts, Today's tiles, the search palette, WhatsApp previews. |
+| `src/pages/` | One module per route (see the route table in `router.js`). |
+| `src/data/defs.js`, `src/data/seed.js` | Labels, statuses, visit types and colours; the generated data, `REMINDER_DEFAULTS`, `MISSED_TEMPLATE`, `upgrade()`. |
+| `src/styles/` | `base.css` (tokens, themes), `layout.css` (shell), `components.css`, `pages.css` (one commented block per page). |
+
+**How data flows.**
+1. A page renders from `db()` and `select.js` with `html` and `setHTML`.
+2. Elements declare handlers by name (`data-action`, `data-change`, `data-input`, `data-submit`,
+   `data-keydown`), and the page registers them with `onAll`.
+3. Handlers call `ops.js`, which calls `update(fn)`. The revision goes up, subscribers run, and
+   the router refreshes the page on the next frame.
+
+**Browser storage.**
+
+| Key | Holds |
+|---|---|
+| `wpp:data:v1` | All app data |
+| `wpp:prefs` | Theme, accent, density |
+| `wpp:clock:v1` | Demo clock offset for the day |
+| `wpp:layout:v1` | Today's card layout |
+
+**The data, briefly.**
+- `clinic`: details, `hours[0..6]` and `slotMins`.
+- `whatsapp`: connection, IDs, webhook, `fields`, `checklist`, `simulate`.
+- `reminders`: `enabled`, `first`, `sendAt`, `templateId`, `askConfirm`, `nudge`, `missed`.
+- `autoReplies`: `away`, `greeting` and keyword `rules`. Also `savedReplies`.
+- `privacy`: `requireOptIn`, `hideClinical`, `retentionMonths`, `optOutWords`.
+- `team` (access Admin, Member or Clinician) and `clinicians` (room, `days`, `color` 1–5).
+- `patients`: consent, tags, allergies, conditions, `lastCheckup`, notes.
+- `appointments`: `start`, `dur`, `type`, `status`, `source`, `reminder` state.
+- `conversations`: `messages` with `dir` in, out or note, ticks, template, `auto`; labels,
+  assignee, pinned, unread, `lastInboundAt`.
+- Also `templates`, `broadcasts`, `notifications`, `activity` and `meta.userId`.
+
+Statuses and labels live in `defs.js`.
+
+## 5. Conventions and known traps
+
+Each of these cost time once. Follow them.
+
+1. **`html` escapes everything you interpolate.** Markup or attribute text built as a string
+   must go through `raw()`. The old Settings switches never saved because `${attrs}` became
+   `data-change=&quot;…&quot;`.
+2. **Action names must be unique.** Within a page's `onAll` map, a repeated key silently wins:
+   the Patients row menu was dead because `pt-more` was also the Show more button. Overlays
+   stack their handlers on top of the page's. Prefix names with the page (`today-`, `ibx-`,
+   `pt-`, `pf-`, `sch-`, `bc-`, `te-`, `rep-`, `set-`). Inbox's composer and Campaigns both use
+   `cmp-`; that is safe only because they are never mounted together, so don't add more `cmp-`
+   names.
+3. **Pages re-render on every store change.**
+   - Keep what is typed with `keepInputs`.
+   - Keep transient UI state (filters, open panels) in module variables.
+   - Don't write to the store during render; the mark-read pattern in Inbox shows how to do it
+     safely in `refresh`.
+4. **New stored fields need defaults in two places:** in `seed()` and in `upgrade()`, which runs
+   on load and on restore. `upgrade()` must be safe to run twice and must not re-add something
+   the owner deleted (see how `missed_appointment` is added only once).
+5. **Every visible control works against the store.** No toast-only buttons. If a thing needs
+   the server, the screen says so plainly.
+6. **WhatsApp rules.**
+   - Free-form messages only within 24 hours of the patient's last message; templates
+     otherwise.
+   - Never message someone who opted out.
+   - "Only message patients who opted in" blocks pending patients.
+   - Automatic replies follow the same rules.
+   - An opt-out word opts the patient out and nothing is sent back.
+7. **Colour carries meaning, never alone.**
+   - Saffron (`--now`) means now, waiting or late, and nothing else.
+   - Green (`--wa`) means WhatsApp or sending.
+   - Red means danger or a no-show.
+   - Always pair colour with text or an icon.
+8. **Time.**
+   - App time comes from `now()` in `clock.js`, never `Date.now()`.
+   - A date in another year shows the year.
+   - Day labels keep their capitals ("on Dec 6", not "dec 6").
+9. **Two copies of a module (Windows and Vite).** A drive-letter case mismatch loads modules
+   twice; `vite.config.js` pins the root. In browser tests, `import('/src/core/store.js')` can
+   return a second, empty copy after a hot update. Import the exact URL the page loaded instead:
+   `performance.getEntriesByType('resource')`, the one with `?t=`.
+10. **Git Bash rewrites arguments that start with `/`** into Windows paths. Prefix headless
+    browser commands with `MSYS_NO_PATHCONV=1`. Once a typed "/" became a local folder path in
+    a page.
+11. **Demo patients keep writing in.** Tests that count messages should switch them off
+    (Settings › WhatsApp › Demo patients) or allow for arrivals. In page scripts, stub
+    `Math.random` briefly for a deterministic path and restore it after.
+12. **The generated data is deterministic per day** (`mulberry32(240913)` with today's date), so
+    a test can rely on it with a fixed clock.
+13. **Accessibility basics.**
+    - Buttons for actions and links for navigation.
+    - `aria-label` on icon buttons; `aria-pressed` or `aria-sort` where state shows.
+    - Visible focus.
+    - Dialogs trap focus and give it back.
+    - Motion honours `prefers-reduced-motion` (`anim.reduced()`).
+14. **Copy.**
+    - Sentence case and plain verbs; the button says what happens.
+    - Errors say what to do next.
+    - No exclamation marks.
+    - Speak to front-desk staff, not developers.
+
+## 6. Design system
+
+The design is original; it is not Tend's.
+- **Tokens.** In `src/styles/base.css`, with light and dark each chosen on purpose rather than
+  inverted.
+- **Accents.** Set on `data-accent`: `harbor` (default navy), `teal`, `rose`, `ink`.
+- **Density.** `comfortable` or `compact`, on `data-density`.
+
+| Role | Token (light) | Meaning |
+|---|---|---|
+| Primary | `--primary` `#173c66` navy | Main actions, selection, links |
+| Now | `--now` `#f2a516` saffron | Now, waiting, late: the clock, wait timers, overdue recall |
+| WhatsApp | `--wa` `#17924e` green | Sending, WhatsApp, confirmed |
+| Danger | `--red` `#c4372f` | Destructive actions, no-show, allergy |
+| Others | `--sky`, `--violet`, `--teal`, `--rose`, `--amber`, `--gray` with `*-soft` | Labels, tags, chart series |
+| Clinicians | `--clin-1` … `--clin-5` | One colour per clinician |
+| Surfaces | `--bg`, `--surface`, `--surface-2/3`, `--line`, `--line-soft` | Page, cards, wells, borders |
+| Text | `--ink`, `--ink-2`, `--muted`, `--faint` | Body, secondary, hints, placeholders |
+
+**Type.**
+- Bricolage Grotesque (`--display`) for titles and big numbers.
+- Onest (`--font`) for everything else.
+- A monospace (`--mono`) for IDs and code.
+
+**Components.**
+- In `components.css`: buttons (`btn--primary`, `--wa`, `--danger`, `--ghost`, sizes), card,
+  stat tile (`stat()`), pill (`pill()`), segmented control, chips, switch, fields, menu and
+  popover, modal and drawer, toast, table, empty state, banner, WhatsApp previews (`wa-bubble`,
+  `wa-msg`, `wa-screen`).
+- Charts in `src/ui/charts.js`: `lineChart`, `columns`, `heatmap`, `segBar`, `hbars` and a shared
+  tooltip.
+
+**Charts.**
+- A hover read-out on every chart.
+- A legend when there are two or more series.
+- Text never in a series colour.
+- Single-hue scales for amounts.
+- 2 px gaps between segments.
+- Palettes checked for colour blindness.
+- Every chart has a table view (Details).
+
+**Layout.**
+- Widths that must work: 1528 (desktop), about 1000, and 390 (phone).
+- The page never scrolls sideways; wide tables scroll inside their card.
+- Dark mode is checked on every screen that changes.
+
+## 7. How a task is done
+
+1. **Understand.** Read the task block and the code it touches. If it depends on an open
+   decision (section 11), ask the owner first and record the answer.
+2. **Compare (demo tasks only).**
+   1. Open the Tend route in the headless browser.
+   2. List its behaviours (menus, drawers, empty states, keyboard).
+   3. Compare them with ours.
+   4. Keep only real gaps; parity is not a goal in itself.
+3. **Say the approach** in two or three lines before building.
+4. **Build in small steps.**
+   - Writes go through `ops.js`.
+   - New data gets defaults in `seed()` and `upgrade()`.
+   - UI uses the design system.
+   - Reuse what exists before adding something new.
+5. **Check** with the quality gate (section 8). Fix what it finds and check again.
+6. **Record it here.**
+   - Mark the task `[x]` and add a "Done:" line with the date.
+   - Add a progress-log entry with the files changed.
+   - Add anything new you found as a new task instead of quietly widening this one.
+7. **Report to the owner.**
+   - What changed, in a short table.
+   - How it was checked.
+   - Any data touched.
+   - What is next.
+   - End with the question, as its own paragraph: "Shall I commit and push … and redeploy the
+     demo site?"
+8. **Ship only when asked** (section 9).
+
+## 8. Quality gate
+
+Every task passes all of these before it is reported as done.
+
+- [ ] `npx vite build` passes. Delete `dist/` afterwards.
+- [ ] The touched routes pass `verify-headless.sh` at 1528, 1000 and 390 px and in dark mode:
+  no page wider than the window and no console errors. The screenshots have been looked at, not
+  just generated.
+- [ ] The feature has been used for real: clicked through, or driven through the app's own
+  modules, with the stored data checked.
+- [ ] The rest still works: Today, Inbox, Patients, Schedule, Campaigns, Reports and Settings
+  open with a clean console. `verify-headless.sh` with no routes checks all of them.
+- [ ] Test data is left as found.
+  - The headless browser has its own storage, which is why it is the default.
+  - In the owner's Chrome, back up `wpp:data:v1` before testing and restore or revert after,
+    and say what changed.
+- [ ] Headless leftovers are removed with `cleanup-headless.sh` (the `.gstack/` folder and its
+  `.gitignore` line).
+
+**Tools.**
+- **Headless browser.** `.claude/skills/clinicdev/scripts/verify-headless.sh [routes…]`, using
+  gstack browse.
+- **Chrome.** When it is connected (the owner can watch), use the claude-in-chrome tools: an
+  iframe of 1000 or 390 px for widths, and `document.documentElement.dataset.theme='dark'` for
+  dark mode.
+- **Downloads.** Check CSV and JSON exports without saving files: patch
+  `HTMLAnchorElement.prototype.click`, then read the blob with `fetch`.
+
+## 9. Git, the public demo and local-only files
+
+**What never gets committed** (it stays on this machine):
+- `scripts/`, `.claude/`, `.gstack/`, `.runtime/`, `dist/`
+- the `local:start` and `local:stop` lines in `package.json`
+- `package-lock.json` (until decision D1)
+
+**When to ship.** Commit, push and redeploy only when the owner asks. They usually say "commit
+and push and update the demo link".
+
+**Staging.**
+- Use `.claude/skills/clinicdev/scripts/safe-stage.sh <files…>`.
+- It refuses local-only paths.
+- It stages `package.json` as a copy without the local lines, so the file on disk keeps them.
+- It then checks the index.
+
+**Commit messages.**
+- An imperative subject of 72 characters or fewer, naming what users will notice.
+- A body grouped by area, in short bullets.
+- End with the attribution line the session's instructions give; so far,
+  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- One commit per task when the files allow it.
+
+**Push.** `git push origin main`.
+
+**Public demo.**
+1. Run `.claude/skills/clinicdev/scripts/deploy-demo.sh`. It refuses while app files have
+   uncommitted changes. It builds, commits `dist/` onto `gh-pages` through a separate index,
+   pushes, and prints `BUNDLE=…`.
+2. Run `deploy-demo.sh --wait <bundle>` in the background until the live page serves the new
+   bundle. Pages takes about 30–90 s.
+3. Report the commit hash and <https://smartreyk7.github.io/WhatsappPlusClinic/>.
+
+**The same deploy by hand**, for reference:
+1. `npx vite build` and `touch dist/.nojekyll`.
+2. `GIT_INDEX_FILE=<absolute temp path> git --work-tree=dist add -A -f .`
+3. `write-tree`, then `commit-tree -p origin/gh-pages`.
+4. `git push origin <sha>:refs/heads/gh-pages`.
+5. Delete `dist/`.
+
+A fresh `git init` repo in a temp folder fails here, because its hash format differs from the
+remote.
+
+## 10. Roadmap
+
+Phases run in order, but a ready task from a later phase may be taken when the earlier phases
+only have blocked tasks left.
+
+### Phase 0: Demo parity (done)
+
+- [x] **P0.1** App shell, Inbox rebuild, Today as a customizable dashboard · L
+  - Done: `b01efb7`.
+- [x] **P0.2** Schedule as a drag-and-drop planner with a real week view · L
+  - Done: `8442555`.
+- [x] **P0.3** Campaigns: broadcasts, templates, composer and template editor · L
+  - Done: `0dc7d4d`.
+- [x] **P0.4** Reports: weekly charts, reminder funnel, heatmap, clinician table, exports · L
+  - Done: `0dc7d4d`.
+- [x] **P0.5** Settings: autosave, hours, reminders, auto-replies, team, privacy, data · L
+  - Done: `0dc7d4d`.
+- [x] **P0.6** Patients list and patient record · L
+  - Done: `d9f2a05`.
+- [x] **P0.7** Live inbox: demo patients, auto-replies and opt-out applied · M
+  - Done: `00a4304`.
+- [x] **P0.8** Schedule: To rebook, CSV run sheet, booked share in the week view · M
+  - Done: `dac4654`.
+- [x] **P0.9** Development plan (this file) and the `/clinicdev` command · M
+  - Done: 2026-12-10. The plan is in the repo (D11); the command lives in `.claude/` and stays
+    on this machine.
+
+### Phase 1: Harden the demo
+
+- [ ] **H1** Close dialogs and drawers when the page changes · S
+  - Why: the router closes popovers on navigation but not modals or drawers. Back, Forward or a
+    link inside a drawer leaves it open over the next page.
+  - Do:
+    - Add `closeOverlays()` to `src/ui/overlay.js`. It closes every modal and drawer through
+      its normal close, so `onClose` runs and a `confirmDialog` resolves as cancelled.
+    - Call it in `go()` in `src/core/router.js` next to `closePopovers()`.
+  - Done when:
+    - With Schedule › To rebook open, Back closes it.
+    - A confirm dialog closed this way returns "cancel".
+    - Focus lands on the new page.
+- [ ] **H2** Warn when browser storage is full · S
+  - Why: `save()` in `store.js` swallows the error. Work goes on in memory and is lost on
+    reload, without a word.
+  - Do:
+    - On the first failed save, show one lasting warning: "Changes aren't being saved: this
+      browser's storage is full. Download a backup in Settings › Data, then clear old chats or
+      reset."
+    - Link it to Settings › Data.
+    - Clear it once a save succeeds.
+  - Done when: with `localStorage.setItem` stubbed to throw, the warning appears once. After the
+    stub is removed, the next change clears it.
+- [ ] **H3** Apply "Keep conversations for" · M
+  - Why: Settings › Privacy stores `retentionMonths`, but nothing deletes anything. Demo patients
+    make chats grow (about 1.6 MB of roughly 5 MB used).
+  - Do:
+    - Add `purgeOldMessages(state, months)`. It removes messages older than the cutoff, drops a
+      resolved conversation left empty, and keeps open chats' recent history.
+    - Run it after `upgrade()` on load and once a day.
+    - Log "Removed N messages older than M months" to team activity.
+    - Show the last clean-up under the setting.
+  - Done when: a unit-style check with old messages passes. Lowering the setting removes older
+    messages after reload, and Settings › Data shows the smaller size.
+- [ ] **H4** Settle what the clinic time zone does · S
+  - Why: Settings › Clinic offers a time zone that nothing uses; all times follow this
+    computer's clock.
+  - Do: carry out D4, the recommendation being to disable the select with "Times follow this
+    computer's clock until the app runs on a server".
+  - Done when: the screen no longer promises something it doesn't do.
+  - Needs: D4
+- [ ] **H5** Patients list as cards on phones · M
+  - Why: at 390 px the table scrolls sideways and shows only name and age.
+  - Do:
+    - Below 640 px, render each patient as a card: name, phone, next visit with its status,
+      consent, tags, and the row menu.
+    - Keep selection and the bulk bar.
+  - Done when: at 390 px all of it is visible without sideways scrolling, selection and bulk
+    actions work, and 1000 px is unchanged.
+- [ ] **H6** Admins and Members: enforce what Settings already says · M
+  - Why: Settings › Team says "Admins can change settings and the team. Members can use
+    everything else", but nothing enforces it.
+  - Do:
+    - Add a `can(action)` helper based on `me().access`.
+    - For Members, Settings sections other than Appearance are read-only with a one-line note,
+      and Team, WhatsApp, Privacy and Data actions are disabled.
+    - Add "Switch user" to the account menu for the demo (Maya, Admin; Tom, Member).
+  - Done when: as Tom, settings can't be changed and the reason shows; as Maya, nothing changes.
+    The rules are written into section 5.
+- [ ] **H7** Replace "Send test message" with a real setup check · S
+  - Why: Settings › WhatsApp › Send test message only shows a toast.
+  - Do: rename it "Check setup" and run real checks on the stored configuration:
+    - connected
+    - webhook URL uses https
+    - verify token is at least 8 characters
+    - `messages` is subscribed
+    - the reminder template is approved
+    - the missed-appointment template exists if that message is on
+    - auto-reply texts are filled in
+    Show a pass or fix list that links to each setting. The real test message comes in B5.
+  - Done when: each failing condition is reported with a link, and a correct setup passes.
+- [ ] **H8** Accessibility pass · M
+  - Do:
+    - Walk every page with the keyboard only: tab order, visible focus, Escape closes.
+    - Name every icon button.
+    - Make sure every chart has its table (Details).
+    - Check text contrast of `--now-ink`, `--amber` and the soft pills in both themes; fix
+      tokens below 4.5:1.
+    - Add a polite live region for new inbox messages.
+    - Check reduced motion.
+  - Done when: the findings are fixed or listed as tasks, and section 5 notes any new rule.
+- [ ] **H9** Write the README · S
+  - Do: what the app is, how to run, build and check it, the folder map in brief, and pointers
+    to this plan and to the public demo.
+  - Done when: a new developer can run the app from the README alone.
+- [ ] **H10** Performance at twice the data · M
+  - Why: every store change refreshes the page; Reports does heavy sums; data grows with demo
+    patients.
+  - Do:
+    - Time `refresh` on Today, Inbox, Schedule and Reports with the data doubled.
+    - Fix hotspots: memoise per revision, and skip re-rendering what hasn't changed.
+  - Done when: `refresh` is under about 30 ms on Today, Inbox and Schedule, and Reports paints
+    in under 300 ms on a mid-range laptop.
+
+### Phase 2: Tests and CI
+
+- [ ] **T1** Unit tests for the rules that matter · M
+  - Why: WhatsApp rules, rebooking, reminders and restore are easy to break silently.
+  - Do:
+    - Add Vitest with happy-dom and an `npm test` script.
+    - Add a `freshStore(day)` helper with a fixed clock.
+    - Test `format.js`; `select.js` (`canMessage`, `windowLeft`, `waitingOnUs`, `isOptOut`,
+      `autoRepliesFor`, `openAt`, `nextOpening`, `toRebook`, `nextOpenSlot`, `recallsDue`);
+      `ops.js` (`receiveMessage` with opt-out and auto-replies, `setApptStatus` no-show → missed
+      message with fake timers, `sendNudges`); and `store.js` (`checkBackup`, `upgrade` run
+      twice, date shift on restore).
+  - Done when: `npm test` passes locally with at least 60 focused tests.
+  - Needs: D1, D2
+- [ ] **T2** Browser smoke tests · M
+  - Do:
+    - Use Playwright to open every route at three widths and both themes: no console errors,
+      no sideways page.
+    - Run five flows: book a visit and see it in Schedule; reply in Inbox and get an answer;
+      check in, call in and finish on Today; send tomorrow's reminders; back up and restore in
+      Settings › Data.
+  - Done when: `npm run e2e` passes headless.
+  - Needs: D2
+- [ ] **T3** Checks on every push (GitHub Actions) · S
+  - Do: install, build, then run unit tests (and T2 if present) on push and pull request.
+    Deploying stays manual unless D3 says otherwise.
+  - Done when: the workflow passes on `main`.
+  - Needs: D3
+
+### Phase 3: Clinic workflows beyond the demo
+
+- [ ] **F1** Import patients from a spreadsheet · L
+  - Why: a clinic starts with the patient list it already has.
+  - Do: Settings › Data › Import.
+    - Upload a CSV and map its columns: first, last, phone, email, birth date, sex, clinician,
+      consent and the consent date.
+    - Preview with checks: phone format, duplicates by phone, required fields.
+    - Import as new patients, with consent pending unless the file gives an opt-in with a date.
+    - Show a summary with Undo.
+  - Done when:
+    - Importing the Patients CSV export into a reset clinic round-trips.
+    - Duplicates and bad rows are listed.
+    - Undo removes the import.
+- [ ] **F2** Messages in the patient's language · M
+  - Why: about 30% of patients prefer another language, and templates already carry a language.
+  - Do:
+    - Allow language variants of a template (same name, another language).
+    - When sending, use the patient's language if that variant is approved, else English, and
+      show which one was used.
+    - The template editor can add a variant.
+  - Done when: a Spanish-speaking patient gets the approved Spanish reminder, and the fallback
+    is visible.
+- [ ] **F3** Waitlist for earlier times · M
+  - Do:
+    - Mark a booked visit "wants an earlier time".
+    - When time frees up (cancel, no-show, move), Schedule offers it to matching waitlist
+      patients: same clinician, and the visit fits.
+    - The offer goes out as a template; the first to accept is moved. Demo patients accept in
+      the demo.
+  - Done when: cancelling a visit surfaces matching patients, and accepting an offer moves the
+    visit and frees the old slot.
+- [ ] **F4** Add and remove clinicians · M
+  - Do:
+    - Settings › Team can add a clinician (room, days, colour) and remove one with no future
+      visits.
+    - Schedule, Today, Reports and the filters adapt.
+  - Done when: a sixth clinician appears everywhere with a colour that is distinct and checked
+    for colour blindness.
+  - Needs: D10
+- [ ] **F5** Recall automation · M
+  - Do:
+    - Settings › Reminders › Recalls: send `annual_review_due` once to patients newly overdue,
+      opted in only, at most once per 90 days, at a set day and time each month.
+    - The patient record shows when a recall went out.
+  - Done when: due patients get exactly one recall; Reports and the patient record show it.
+- [ ] **F6** Print the day · S
+  - Do: a print stylesheet for the Schedule day view and a printable run sheet (one page per
+    clinician), from the Schedule header.
+  - Done when: the print preview shows clean pages without navigation, in black and white.
+- [ ] **F7** Find and merge duplicate patients · M
+  - Do:
+    - Find patients sharing a phone or email.
+    - Review side by side, then merge: visits, chats, notes and tags move to the kept record;
+      the duplicate is removed; and it can be undone.
+  - Done when: a planted duplicate is found, merged and undone correctly.
+
+### Phase 4: Go live (server and WhatsApp Cloud API)
+
+Nothing in this phase starts before its decisions are taken. The demo keeps working throughout
+(B10).
+
+- [ ] **B1** Backend decision record and API contract · S
+  - Do: `docs/adr-001-backend.md` covering the stack, entities and tables, endpoints that
+    mirror `ops.js`, auth model, live updates (SSE) and how demo mode stays.
+  - Done when: the owner has approved it.
+  - Needs: D5, D9
+- [ ] **B2** Server skeleton with database and migrations · L
+  - Do:
+    - Server, database, migrations and a health check.
+    - Import a WhatsappPlus backup JSON into staging.
+    - Write `.env.example`; no secrets in git.
+  - Done when: the server runs locally and in staging, and a backup imports.
+  - Needs: D5
+- [ ] **B3** Front-end data layer: demo or live · L
+  - Do:
+    - Add `src/core/api.js` with two transports: today's store (demo) and HTTP (live), chosen
+      in `config.js`.
+    - `ops.js` writes through it, with optimistic updates and rollback on error.
+  - Done when: the same UI runs on either transport, and a failed write rolls back visibly.
+  - Needs: B1, B2
+- [ ] **B4** Staff sign-in and server-side roles · L
+  - Do:
+    - Sign-in following D8.
+    - Sessions in httpOnly cookies; passwords hashed with argon2 if passwords are used.
+    - Roles from H6 enforced on the server.
+    - An audit log of who did what.
+  - Done when: nothing is readable without signing in, and a Member is refused admin actions
+    by the server.
+  - Needs: D8, B2
+- [ ] **B5** Send through the WhatsApp Cloud API · M
+  - Do:
+    - A server endpoint for templates (with components) and free-form messages, the latter
+      inside the window only.
+    - Store message IDs (`wamid`).
+    - Map API errors (re-engagement, rate limits, invalid numbers) to messages staff
+      understand.
+    - Add the real "Send test message".
+  - Done when: a template reaches a test phone, and errors read clearly in the inbox.
+  - Needs: D7, B2
+- [ ] **B6** Webhook: incoming messages and delivery status · M
+  - Do:
+    - GET verification (`hub.challenge`).
+    - POST with `X-Hub-Signature-256` checked against the app secret.
+    - Messages go through the same rules as `receiveMessage` (opt-out, auto-replies).
+    - Statuses drive the ticks.
+    - Deduplicate by `wamid`.
+  - Done when: a reply from a test phone shows in the inbox with the right auto-reply, and
+    duplicate deliveries are ignored.
+  - Needs: D7, B2
+- [ ] **B7** Templates in step with Meta · M
+  - Do: create and submit through the Graph API; the status webhook
+    (`message_template_status_update`) updates the app; deleting removes it at Meta too.
+  - Done when: a submitted template's approval or rejection shows in Campaigns without a
+    reload.
+  - Needs: D7, B5
+- [ ] **B8** Scheduled jobs on the server · M
+  - Do: reminders at the send time in the clinic's time zone; nudges; the missed-visit message
+    after its grace period; broadcasts; retention clean-up; monthly recalls. Jobs are
+    idempotent and safe to retry.
+  - Done when: jobs survive a restart without sending twice.
+  - Needs: B2
+- [ ] **B9** Live updates to every open browser · M
+  - Do:
+    - Server-sent events for changes, replacing demo patients and the cross-tab storage sync.
+    - The server rejects double bookings (`conflicts()` logic).
+  - Done when: two browsers see each other's changes within a second, and a conflicting
+    booking is refused with a clear message.
+  - Needs: B2, B3
+- [ ] **B10** Keep the public demo in demo mode · S
+  - Do: the gh-pages build always uses the demo transport and says it is a demo; the live
+    build never ships demo patients.
+  - Done when: both builds are checked side by side.
+  - Needs: B3
+
+### Phase 5: Production readiness
+
+- [ ] **R1** Security review · M
+  - Do:
+    - A threat model.
+    - OWASP ASVS level 2 basics.
+    - A content security policy.
+    - Dependency audit.
+    - Secrets in environment variables, rotated.
+    - Webhook signature checks tested.
+    - Rate limits on sign-in and webhooks.
+  - Done when: the findings are fixed or accepted in writing.
+  - Needs: B2
+- [ ] **R2** Privacy and compliance · L
+  - Do:
+    - Follow D6.
+    - Keep clinical details out of WhatsApp: consider defaulting `hideClinical` to on.
+    - Hosting under a business associate agreement if US health data is stored.
+    - Encryption at rest and in transit.
+    - Access logs.
+    - Retention enforced on the server.
+    - Consent kept with a timestamp and source.
+    - Data export and deletion on a patient's request.
+  - Done when: the checklist is signed off by the owner (and their advisor).
+  - Needs: D6
+- [ ] **R3** Monitoring and alerts · M
+  - Do: error tracking, structured logs, uptime checks on the webhook, and alerts when the
+    WhatsApp quality rating drops or messages fail in bulk.
+  - Done when: a forced error and a stopped webhook both raise an alert.
+  - Needs: B2
+- [ ] **R4** Backups and a restore drill · S
+  - Do: automatic database backups, and a written, tested restore into staging.
+  - Done when: a restore drill has been done and timed.
+  - Needs: B2
+- [ ] **R5** Staging and production · M
+  - Do: two environments, deploy through CI with migrations, one-step rollback.
+  - Done when: a change goes staging → production and can be rolled back.
+  - Needs: D5, B2
+- [ ] **R6** Runbook and clinic onboarding guide · M
+  - Do:
+    - How to rotate tokens, re-verify the webhook, handle a rejected template and recover a
+      blocked number.
+    - Onboarding: Meta setup, number, templates, import, staff accounts.
+  - Done when: someone else can onboard a test clinic from the guide alone.
+  - Needs: B5
+
+## 11. Open decisions
+
+The owner decides these; tasks that need one wait until it is marked `[x]` with the answer.
+
+- [ ] **D1** Commit `package-lock.json`?
+  - Why it matters: tests and CI need repeatable installs. It has stayed local so far.
+  - Recommendation: commit it together with T1.
+- [ ] **D2** Test tools
+  - Options: Vitest with happy-dom for the rules; Playwright for the browser smoke tests (it
+    downloads browsers, about 150 MB).
+  - Recommendation: Vitest now; Playwright when CI starts.
+- [ ] **D3** CI on GitHub Actions
+  - The question: run build and tests on every push? And should the public demo deploy
+    automatically from `main`?
+  - Recommendation: checks yes; deploy stays on request, as today.
+- [ ] **D4** Clinic time zone in the demo
+  - Options: disable the setting until the server phase, or apply it to every displayed time
+    now.
+  - Recommendation: disable it now; the server stores UTC and shows clinic time (B8).
+- [ ] **D5** Server stack and hosting
+  - Recommendation: Node 20 with Fastify and PostgreSQL on a managed host that will sign a
+    business associate agreement if US health data is stored.
+  - Alternatives: Supabase or Neon with Render or Fly; serverless.
+- [ ] **D6** Compliance target
+  - The question: is this for US clinics under HIPAA, or another region?
+  - It sets hosting, logging, retention and what may appear in WhatsApp. Meta does not sign
+    BAAs, so messages must avoid health details.
+- [ ] **D7** WhatsApp Business setup
+  - The question: who owns the Meta Business account, the app, the phone number and the
+    permanent (system-user) token? They are needed for B5–B7.
+- [ ] **D8** Staff sign-in
+  - Options: email and password with optional two-factor, magic links, or Google/Microsoft
+    sign-in.
+- [ ] **D9** One clinic or many
+  - It decides whether data is scoped by clinic from the first table.
+- [ ] **D10** More than five clinicians
+  - The options: extend the clinician palette to eight colours checked for colour blindness,
+    or reuse colours with initials.
+- [x] **D11** Commit `clinicDev.md` to the repo?
+  - Why it matters: the plan is versioned with the code it describes, and each task's commit
+    includes its plan update.
+  - The alternative: keep it local like `scripts/` and `.claude/`.
+  - Decided 2026-12-10: commit it. Each task's commit includes its plan update.
+
+## 12. Progress log
+
+Newest first. One line per task or session: date, task, what changed, files, commit.
+
+- 2026-12-10 · P0.9 · Wrote this plan and the `/clinicdev` command
+  (`.claude/skills/clinicdev/`: `SKILL.md` and the scripts plan-status, safe-stage, deploy-demo,
+  verify-headless, cleanup-headless). D11 decided: the plan is committed; the command stays
+  local. Files: `clinicDev.md`.
+- 2026-12-10 · P0.8 · Schedule To rebook, CSV run sheet, week booked share · `dac4654`
+- 2026-12-10 · P0.7 · Demo patients, auto-replies and opt-out in the inbox · `00a4304`
+- 2026-12-10 · P0.6 · Patients list and record · `d9f2a05`
+- 2026-12-10 · P0.3–P0.5 · Campaigns, Reports, Settings · `0dc7d4d`
+- Earlier · P0.1–P0.2 · Shell, Inbox, Today (`b01efb7`); Schedule (`8442555`); review fixes
+  (`1b57227`); first version (`fb1cc44`)
