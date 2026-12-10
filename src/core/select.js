@@ -76,6 +76,38 @@ export function capacityMins(day, clinicianId) {
   return h ? (h.close - h.open) / MIN - (h.lunch ? 60 : 0) : 0;
 }
 export const isOpen = (day) => !!hoursFor(day);
+/** The first free stretch of `mins` with this clinician from `from` on, looking `days` ahead. */
+export function nextOpenSlot(clinicianId, from, mins = 15, days = 14) {
+  for (let i = 0; i < days; i++) {
+    const d = addDays(startOfDay(from), i);
+    const at = nextFree(clinicianId, i === 0 ? from : d, mins);
+    if (at) return at;
+  }
+  return null;
+}
+
+/**
+ * Patients who need a new time and have nothing booked yet: those who tapped Reschedule on
+ * a reminder, and those who missed or cancelled a visit in the last two weeks (or cancelled
+ * one in the next two). One entry per patient, the most pressing first.
+ */
+export function toRebook(t = now()) {
+  const s = db();
+  const ahead = (a) => a.start > t && (a.status === 'booked' || a.status === 'confirmed');
+  const booked = new Set(s.appointments.filter(ahead).map((a) => a.patientId));
+  const asked = s.appointments.filter((a) => ahead(a) && a.reminder?.state === 'reschedule').map((a) => ({ kind: 'asked', a }));
+  const askedIds = new Set(asked.map((x) => x.a.patientId));
+  const lost = new Map();
+  for (const a of s.appointments) {
+    if (a.status !== 'no_show' && a.status !== 'cancelled') continue;
+    if (a.start < t - 14 * DAY || a.start > t + 14 * DAY) continue;
+    if (booked.has(a.patientId) || askedIds.has(a.patientId)) continue;
+    const had = lost.get(a.patientId);
+    if (!had || a.start > had.a.start) lost.set(a.patientId, { kind: a.status === 'no_show' ? 'missed' : 'cancelled', a });
+  }
+  const rank = { asked: 0, missed: 1, cancelled: 2 };
+  return [...asked.sort((x, y) => x.a.start - y.a.start), ...[...lost.values()].sort((x, y) => rank[x.kind] - rank[y.kind] || y.a.start - x.a.start)];
+}
 /** Is the clinic open at this moment? Lunch counts as open: the front desk still answers. */
 export function openAt(t) {
   const h = hoursFor(startOfDay(t));

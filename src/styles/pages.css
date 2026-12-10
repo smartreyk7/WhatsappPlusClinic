@@ -841,7 +841,29 @@ button.side-note:hover { filter: brightness(0.98); }
 .cal-dayhead:focus-visible { outline: none; box-shadow: inset var(--focus); }
 .cal-dayhead__dow { color: var(--muted); font-size: 12px; font-weight: 650; }
 .cal-dayhead__num { font-family: var(--display); font-size: 18px; font-weight: 650; letter-spacing: -0.02em; line-height: 1; }
-.cal-dayhead__n { margin-left: auto; overflow: hidden; color: var(--muted); font-size: 11.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.cal-dayhead { position: relative; flex-wrap: wrap; }
+.cal-dayhead__n { display: flex; flex-direction: column; align-items: flex-end; margin-left: auto; overflow: hidden; color: var(--muted); font-size: 11.5px; font-weight: 600; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
+.cal-dayhead__n b { color: var(--ink-2); font-weight: 600; }
+.cal-dayhead__load { flex-basis: 100%; height: 4px; margin-top: 6px; overflow: hidden; border-radius: 999px; background: var(--surface-3); }
+.cal-dayhead__load i { display: block; height: 100%; border-radius: inherit; background: var(--primary); }
+
+/* To rebook: who needs a new time, why, and the next free slot */
+.btn__count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-left: 2px; padding: 0 6px; border-radius: 999px; background: var(--now-soft); color: var(--now-ink); font-size: 11.5px; font-weight: 700; }
+.rebooks { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.rebook { display: flex; align-items: flex-start; gap: 12px; padding: 14px 0; border-top: 1px solid var(--line-soft); }
+.rebook:first-child { border-top: 0; padding-top: 4px; }
+.rebook__main { flex: 1; min-width: 0; }
+.rebook__name { color: var(--ink); font-weight: 650; text-decoration: none; }
+.rebook__name:hover { color: var(--primary); text-decoration: underline; }
+.rebook__line { margin-top: 2px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.rebook__why { color: var(--ink-2); font-weight: 650; }
+.rebook__why.is-asked { color: var(--violet); }
+.rebook__why.is-missed { color: var(--red); }
+.rebook__slot { margin-top: 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.rebook__slot svg { margin-right: 4px; vertical-align: -2px; }
+.rebook__why svg { vertical-align: -1px; }
+.rebook__slot b { color: var(--ink); }
+.rebook__acts { display: flex; align-items: center; gap: 4px; }
 .cal-dayhead.is-today .cal-dayhead__dow { color: var(--primary); }
 .cal-dayhead.is-today .cal-dayhead__num { display: inline-grid; place-items: center; min-width: 27px; height: 27px; padding: 0 4px; border-radius: 999px; background: var(--primary); color: var(--on-primary); font-size: 14px; }
 .cal-sub { display: flex; align-items: center; justify-content: center; gap: 3px; height: 22px; overflow: hidden; border-top: 1px solid var(--line-soft); border-left: 1px solid var(--line-soft); color: var(--muted); font-size: 10px; font-weight: 700; }

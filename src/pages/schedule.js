@@ -9,10 +9,12 @@ import { db } from '../core/store.js';
 import { now } from '../core/clock.js';
 import { reduced } from '../core/anim.js';
 import { time, date, longDay, shortDay, weekday, weekdayLong, dayKey, fromDayKey, atTime, startOfDay, addDays, sameDay, daysBetween, minutesOfDay, pct, plural, initials, MIN } from '../core/format.js';
-import { apptsOn, patient, clinician, fullName, hoursFor, capacityMins, isOpen, nextWorkingDay } from '../core/select.js';
-import { pendingReminders, sendReminders, sendBlock, saveAppointment, conflicts } from '../core/ops.js';
+import { apptsOn, patient, clinician, fullName, hoursFor, capacityMins, isOpen, nextWorkingDay, toRebook, nextOpenSlot } from '../core/select.js';
+import { pendingReminders, sendReminders, sendBlock, saveAppointment, conflicts, ensureConversation } from '../core/ops.js';
 import { avatar, empty, stat } from '../core/ui.js';
-import { STATUS, TYPE_COLOR } from '../data/defs.js';
+import { STATUS, TYPE_COLOR, TYPE_MINS, REMINDER_STATE } from '../data/defs.js';
+import { download, toCSV } from '../core/download.js';
+import { openDrawer } from '../ui/overlay.js';
 import { setHeader } from '../ui/shell.js';
 import { toast } from '../ui/toast.js';
 import { newAppointment, apptDrawer } from '../ui/forms.js';
@@ -137,6 +139,7 @@ export default {
               <button type="button" class="btn btn--sm btn--icon" data-action="sch-pick" aria-label="Go to a date">${icon('calendar', 16)}</button>
               <input type="date" class="plan__date" data-change="sch-date" tabindex="-1" aria-hidden="true" />
             </span>
+            <button type="button" class="btn btn--sm btn--icon" data-action="sch-export" aria-label="Download what is shown as a spreadsheet" title="Download as CSV">${icon('download', 16)}</button>
             <div class="seg seg--sm" role="group" aria-label="View">
               <button type="button" class="seg__btn" data-action="sch-view" data-v="day">Day</button>
               <button type="button" class="seg__btn" data-action="sch-view" data-v="week">Week</button>
@@ -163,6 +166,80 @@ export default {
     const shown = () => db().clinicians.filter((c) => !hidden.has(c.id));
     const visits = (days) => days.flatMap((d) => apptsOn(d));
 
+    // ---- To rebook: patients who need a new time --------------------------------------
+    function openRebook() {
+      const t = now();
+      const list = toRebook(t);
+      const why = (x) => {
+        const a = x.a;
+        const at = `${shortDay(a.start)}, ${time(a.start)}`;
+        if (x.kind === 'asked') return html`<span class="rebook__why is-asked">${icon('refresh', 12)} Tapped Reschedule</span> on the reminder for ${at}`;
+        if (x.kind === 'missed') return html`<span class="rebook__why is-missed">${icon('flag', 12)} Missed</span> ${at}`;
+        return html`<span class="rebook__why">${icon('x', 12)} Cancelled</span> ${at}`;
+      };
+      // Someone who can't make their time rarely wants another one the same day: offer from tomorrow.
+      const from = addDays(startOfDay(t), 1);
+      const rows = list.map((x) => {
+        const a = x.a;
+        const p = patient(a.patientId);
+        const c = clinician(a.clinicianId);
+        const slot = nextOpenSlot(a.clinicianId, from, a.dur || TYPE_MINS[a.type] || 15);
+        return html`<li class="rebook">
+          ${avatar(fullName(p), 'sm', p.id)}
+          <div class="rebook__main">
+            <a class="rebook__name" href="#/patients/${p.id}">${fullName(p)}</a>
+            <div class="rebook__line">${why(x)} · ${a.type} with ${c.short}</div>
+            <div class="rebook__slot">${slot ? html`${icon('clock', 12)} Next free with ${c.short}: <b>${shortDay(slot)}, ${time(slot)}</b>` : html`${icon('clock', 12)} Nothing free with ${c.short} in the next two weeks`}</div>
+          </div>
+          <div class="rebook__acts">
+            <button type="button" class="btn btn--sm btn--primary" data-action="rb-book" data-id="${a.id}" data-kind="${x.kind}" data-at="${slot || ''}">${icon('calendarPlus', 14)} ${x.kind === 'asked' ? 'Move' : 'Book'}</button>
+            ${p.consent === 'opted_out' ? '' : html`<button type="button" class="btn btn--sm btn--ghost btn--icon" data-action="rb-msg" data-pid="${p.id}" aria-label="Message ${p.first} on WhatsApp" title="Message on WhatsApp">${icon('wa', 15)}</button>`}
+          </div>
+        </li>`;
+      });
+      const m = openDrawer({
+        title: 'To rebook',
+        sub: list.length ? `${plural(list.length, 'patient')} need a new time and have nothing booked yet.` : '',
+        body: list.length ? html`<ul class="rebooks">${rows}</ul>` : empty('Nobody to rebook', 'Patients who tap Reschedule, miss a visit or cancel one show up here until they are booked again.', 'calendar'),
+        handlers: {
+          click: {
+            'rb-book': (el) => {
+              const a = db().appointments.find((x) => x.id === el.dataset.id);
+              const at = Number(el.dataset.at) || null;
+              m.close();
+              if (!a) return;
+              // Asked to reschedule: move the visit they have. Missed or cancelled: book a new one.
+              if (el.dataset.kind === 'asked') newAppointment({ editId: a.id, ...(at ? { start: at } : {}) });
+              else newAppointment({ patientId: a.patientId, clinicianId: a.clinicianId, type: a.type, ...(at ? { start: at } : {}) });
+            },
+            'rb-msg': (el) => {
+              m.close();
+              location.hash = `#/inbox/${ensureConversation(el.dataset.pid)}`;
+            },
+          },
+        },
+      });
+    }
+
+    // ---- Export: what is on screen, as a run sheet --------------------------------------
+    function exportShown() {
+      const days = range();
+      const list = visits(days)
+        .filter((a) => !hidden.has(a.clinicianId) && (showCancelled || a.status !== 'cancelled'))
+        .sort((a, b) => a.start - b.start || clinician(a.clinicianId).name.localeCompare(clinician(b.clinicianId).name));
+      const rows = [
+        ['Date', 'Start', 'End', 'Clinician', 'Room', 'Patient', 'Phone', 'Visit', 'Reason', 'Status', 'Reminder'],
+        ...list.map((a) => {
+          const p = patient(a.patientId);
+          const c = clinician(a.clinicianId);
+          return [dayKey(a.start), time(a.start), time(a.start + a.dur * MIN), c.name, c.room, fullName(p), p?.phone || '', a.type, a.reason || '', STATUS[a.status]?.label || a.status, a.reminder ? REMINDER_STATE[a.reminder.state]?.label || a.reminder.state : ''];
+        }),
+      ];
+      const name = view === 'day' ? `schedule-${dayKey(day)}.csv` : `schedule-week-${dayKey(days[0])}.csv`;
+      download(name, toCSV(rows), 'text/csv;charset=utf-8');
+      toast(`Downloaded ${plural(list.length, 'visit')}`);
+    }
+
     // ---- Navigation: every step goes through the URL, the router calls update() ----
     function go(d, v = view) {
       const target = `#/schedule/${dayKey(startOfDay(d))}/${v}`;
@@ -185,7 +262,10 @@ export default {
       setHeader({
         title: 'Schedule',
         sub,
-        actions: html`<button type="button" class="btn btn--wa" data-action="sch-remind" ${pending ? '' : 'disabled'}>${icon('send', 16)} ${
+        actions: html`<button type="button" class="btn" data-action="sch-rebook" title="Patients who need a new time">${icon('refresh', 16)} To rebook${(() => {
+          const n = toRebook().length;
+          return n ? html`<span class="btn__count">${n}</span>` : '';
+        })()}</button><button type="button" class="btn btn--wa" data-action="sch-remind" ${pending ? '' : 'disabled'}>${icon('send', 16)} ${
           pending ? `Remind ${shortDay(next)} · ${pending}` : `Reminders sent for ${shortDay(next)}`
         }</button><button type="button" class="btn btn--primary" data-action="sch-new">${icon('calendarPlus', 16)} New appointment</button>`,
       });
@@ -346,9 +426,13 @@ export default {
             })}`
           : html`<div class="cal-corner" style="grid-row:span ${clins.length > 1 ? 2 : 1}"></div>
               ${days.map((d) => {
-                const k = all.filter((a) => sameDay(a.start, d) && live(a) && !hidden.has(a.clinicianId)).length;
-                return html`<button type="button" class="cal-dayhead ${sameDay(d, t) ? 'is-today' : ''}" style="grid-column:span ${clins.length}" data-action="sch-day" data-d="${d}" aria-label="Open ${longDay(d)}">
-                  <span class="cal-dayhead__dow">${weekday(d)}</span><span class="cal-dayhead__num">${new Date(d).getDate()}</span><span class="cal-dayhead__n">${isOpen(d) ? plural(k, 'visit') : 'Closed'}</span>
+                const mine = all.filter((a) => sameDay(a.start, d) && !hidden.has(a.clinicianId));
+                const k = mine.filter(live).length;
+                const cap = clins.reduce((sum, c) => sum + capacityMins(d, c.id), 0);
+                const load = cap ? Math.min(1, mine.filter(busy).reduce((sum, a) => sum + a.dur, 0) / cap) : 0;
+                return html`<button type="button" class="cal-dayhead ${sameDay(d, t) ? 'is-today' : ''}" style="grid-column:span ${clins.length}" data-action="sch-day" data-d="${d}" aria-label="Open ${longDay(d)}, ${plural(k, 'visit')}, ${pct(load)} booked">
+                  <span class="cal-dayhead__dow">${weekday(d)}</span><span class="cal-dayhead__num">${new Date(d).getDate()}</span><span class="cal-dayhead__n">${isOpen(d) ? html`${plural(k, 'visit')}<b>${pct(load)} booked</b>` : 'Closed'}</span>
+                  ${cap ? html`<span class="cal-dayhead__load" aria-hidden="true"><i style="width:${(load * 100).toFixed(0)}%"></i></span>` : ''}
                 </button>`;
               })}
               ${clins.length > 1 ? days.map((d) => clins.map((c, i) => html`<div class="cal-sub ${i === 0 ? 'is-daystart' : ''} ${hoursFor(d, c.id) ? '' : 'is-off'}" title="${c.name}"><i style="background:var(--clin-${c.color})"></i>${initials(c.name)}</div>`)) : ''}`;
@@ -718,6 +802,8 @@ export default {
     const off = onAll({
       click: {
         'sch-new': () => newAppointment(),
+        'sch-rebook': () => openRebook(),
+        'sch-export': () => exportShown(),
         'sch-remind': () => {
           const why = sendBlock('reminder');
           if (why) return toast(why, { tone: 'warn' });

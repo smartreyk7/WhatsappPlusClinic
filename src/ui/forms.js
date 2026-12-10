@@ -60,7 +60,8 @@ export function newAppointment(prefill = {}) {
   let pat = patient(edit?.patientId || prefill.patientId) || null;
   const type0 = edit?.type || prefill.type || 'Consultation';
   const clin0 = edit?.clinicianId || prefill.clinicianId || pat?.clinicianId || 'c1';
-  const start0 = edit?.start || prefill.start || defaultStart(clin0);
+  // A suggested time (from the rebook list) wins over the visit's current one.
+  const start0 = prefill.start || edit?.start || defaultStart(clin0);
   const dur0 = edit?.dur || TYPE_MINS[type0];
 
   const hint = (p) =>
