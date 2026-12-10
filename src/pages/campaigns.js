@@ -51,8 +51,8 @@ export default {
       const total = sum('sent');
       setHTML(R('stats'), [
         stat({ label: 'Messages sent · 30 days', ico: 'send', tone: 'indigo', value: num(total + reminders), count: total + reminders, note: `${num(reminders)} reminders · ${num(total)} broadcast` }),
-        stat({ label: 'Read rate', ico: 'eye', tone: 'sky', value: pct(total ? sum('read') / total : 0), count: total ? Math.round((sum('read') / total) * 100) : 0, suffix: '%', note: 'Broadcasts opened by patients' }),
-        stat({ label: 'Reply rate', ico: 'reply', tone: 'violet', value: pct(total ? sum('replied') / total : 0), count: total ? Math.round((sum('replied') / total) * 100) : 0, suffix: '%', note: 'Patients who wrote back' }),
+        stat({ label: 'Read rate', ico: 'eye', tone: 'sky', value: pct(total ? sum('read') / total : 0), count: total ? Math.round((sum('read') / total) * 100) : 0, suffix: '%', note: 'Broadcasts opened by patients', meter: total ? sum('read') / total : 0 }),
+        stat({ label: 'Reply rate', ico: 'reply', tone: 'violet', value: pct(total ? sum('replied') / total : 0), count: total ? Math.round((sum('replied') / total) * 100) : 0, suffix: '%', note: 'Patients who wrote back', meter: total ? sum('replied') / total : 0 }),
         stat({ label: 'Bookings from broadcasts', ico: 'calendarPlus', tone: 'green', value: sum('booked'), count: sum('booked'), note: `From ${plural(sent.length, 'broadcast')}` }),
       ]);
     }

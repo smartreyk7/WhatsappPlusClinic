@@ -3,6 +3,19 @@ import { db, update } from './store.js';
 import { now } from './clock.js';
 import { patient, clinician, conversationFor, nextVisit, apptsOn, audience, OPEN_STATUSES } from './select.js';
 import { longDay, shortDay, time, slug, MIN } from './format.js';
+import { logActivity, dropActivity } from './activity.js';
+
+const pname = (s, pid) => {
+  const p = find(s.patients, pid);
+  return p ? `${p.first} ${p.last}` : 'a patient';
+};
+const STATUS_LOG = {
+  arrived: ['login', 'checked in {p}'],
+  in_consult: ['door', 'called {p} in'],
+  done: ['check', 'marked {p} as seen'],
+  no_show: ['flag', 'marked {p} as a no-show'],
+  cancelled: ['x', "cancelled {p}'s visit"],
+};
 
 let counter = 0;
 export const uid = (prefix) => `${prefix}${Date.now().toString(36)}${(counter++).toString(36)}`;
@@ -71,6 +84,7 @@ export function sendMessage(convId, { text, template = null, buttons = null, aut
     if (auto) m.auto = true;
     c.messages.push(m);
     c.status = 'open';
+    if (!auto) logActivity(s, { ico: 'wa', text: 'replied to {p} on WhatsApp', p: pname(s, c.patientId), href: `#/inbox/${c.id}` });
   });
   simulateDelivery(convId, id);
   return id;
@@ -78,7 +92,10 @@ export function sendMessage(convId, { text, template = null, buttons = null, aut
 
 export function addConvNote(convId, text) {
   update((s) => {
-    find(s.conversations, convId)?.messages.push({ id: uid('m'), dir: 'note', text, at: now(), authorId: s.meta.userId });
+    const c = find(s.conversations, convId);
+    if (!c) return;
+    c.messages.push({ id: uid('m'), dir: 'note', text, at: now(), authorId: s.meta.userId });
+    logActivity(s, { ico: 'note', text: "added a note to {p}'s chat", p: pname(s, c.patientId), href: `#/inbox/${c.id}` });
   });
 }
 
@@ -92,16 +109,24 @@ export function markRead(convId) {
 /** Shallow patch with undo (labels, assignee, status, unread). */
 export function patchConversation(convId, patch) {
   let prev = null;
+  let logged = null;
   update((s) => {
     const c = find(s.conversations, convId);
     if (!c) return;
     prev = Object.fromEntries(Object.keys(patch).map((k) => [k, structuredClone(c[k])]));
     Object.assign(c, patch);
+    const href = `#/inbox/${c.id}`;
+    if (patch.status === 'resolved' && prev.status !== 'resolved') logged = logActivity(s, { ico: 'check', text: "resolved {p}'s chat", p: pname(s, c.patientId), href });
+    else if (patch.assigneeId && patch.assigneeId !== prev.assigneeId) {
+      const to = find(s.team, patch.assigneeId);
+      logged = logActivity(s, { ico: 'user', text: `assigned {p}'s chat to ${patch.assigneeId === s.meta.userId ? 'themselves' : to?.name || 'a teammate'}`, p: pname(s, c.patientId), href });
+    }
   });
   return () =>
     update((s) => {
       const c = find(s.conversations, convId);
       if (c && prev) Object.assign(c, prev);
+      dropActivity(s, logged);
     });
 }
 
@@ -144,6 +169,8 @@ export function sendTemplateTo(pids, tpl, override = null, shared = null) {
       c.status = 'open';
       created.push([c.id, m.id]);
     }
+    if (created.length === 1) logActivity(s, { ico: 'template', text: `sent {p} the ${tpl.name.replace(/_/g, ' ')} template`, p: pname(s, pids[0]), href: `#/inbox/${created[0][0]}` });
+    else if (created.length) logActivity(s, { ico: 'template', text: `sent the ${tpl.name.replace(/_/g, ' ')} template to {p}`, p: `${created.length} patients`, href: '#/inbox' });
   });
   created.forEach(([c, m]) => simulateDelivery(c, m));
   return created.length;
@@ -151,7 +178,10 @@ export function sendTemplateTo(pids, tpl, override = null, shared = null) {
 
 export function submitTemplate(tpl) {
   const id = uid('t');
-  update((s) => s.templates.unshift({ id, status: 'pending', updatedAt: now(), ...tpl }));
+  update((s) => {
+    s.templates.unshift({ id, status: 'pending', updatedAt: now(), ...tpl });
+    logActivity(s, { ico: 'template', text: 'submitted {p} for approval', p: tpl.name, href: '#/campaigns' });
+  });
   // Simulated review by Meta.
   setTimeout(() => {
     update((s) => {
@@ -182,6 +212,7 @@ export function restoreConflict(id) {
 
 export function setApptStatus(id, status) {
   let prev = null;
+  let logged = null;
   update((s) => {
     const a = find(s.appointments, id);
     if (!a) return;
@@ -196,6 +227,8 @@ export function setApptStatus(id, status) {
       a.arrivedAt = a.arrivedAt || t;
     }
     if (status === 'done') a.finishedAt = t;
+    const lg = STATUS_LOG[status];
+    if (lg) logged = logActivity(s, { ico: lg[0], text: lg[1], p: pname(s, a.patientId), href: `#/patients/${a.patientId}` });
   });
   if (!prev) return null; // nothing changed
   return () =>
@@ -204,10 +237,12 @@ export function setApptStatus(id, status) {
       if (!a) return;
       if ((a.status === 'cancelled' || a.status === 'no_show') && OPEN_STATUSES.has(prev.status) && restoreConflict(id)) return;
       Object.assign(a, prev);
+      dropActivity(s, logged);
     });
 }
 
 export function saveAppointment(data, editId = null) {
+  let logged = null;
   if (editId) {
     let prev = null;
     update((s) => {
@@ -226,6 +261,7 @@ export function saveAppointment(data, editId = null) {
         delete a.arrivedAt;
         delete a.calledAt;
       }
+      if (moved) logged = logActivity(s, { ico: 'calendar', text: `moved {p} to ${shortDay(a.start)} at ${time(a.start)}`, p: pname(s, a.patientId), href: `#/patients/${a.patientId}` });
     });
     return {
       id: editId,
@@ -233,18 +269,22 @@ export function saveAppointment(data, editId = null) {
         update((s) => {
           const i = s.appointments.findIndex((x) => x.id === editId);
           if (i >= 0 && prev) s.appointments[i] = prev;
+          dropActivity(s, logged);
         }),
     };
   }
   const id = uid('a');
   update((s) => {
     s.appointments.push({ id, status: 'booked', reminder: null, source: 'phone', ...data });
+    const c = find(s.clinicians, data.clinicianId);
+    logged = logActivity(s, { ico: 'calendarPlus', text: `booked {p}${c ? ` with ${c.short}` : ''}`, p: pname(s, data.patientId), href: `#/patients/${data.patientId}` });
   });
   return {
     id,
     undo: () =>
       update((s) => {
         s.appointments = s.appointments.filter((a) => a.id !== id);
+        dropActivity(s, logged);
       }),
   };
 }
@@ -296,6 +336,7 @@ export function sendReminders(day) {
   const set = new Set(ids);
   update((s) => {
     for (const a of s.appointments) if (set.has(a.id)) a.reminder = { sentAt: t, state: 'sent' };
+    logActivity(s, { ico: 'send', text: 'sent {p}', p: `${ids.length} reminders for ${shortDay(day)}`, href: '#/schedule' });
   });
   for (const id of ids) {
     const r = Math.random();
@@ -310,6 +351,33 @@ export function sendReminders(day) {
   return ids.length;
 }
 
+/**
+ * Send one appointment's reminder now (from the inbox). The message lands in the patient's
+ * conversation and the reminder status then updates like a batch reminder.
+ * Returns null when sent, or why it was not.
+ */
+export function sendReminderFor(apptId) {
+  const why = sendBlock('reminder');
+  if (why) return why;
+  const a = find(db().appointments, apptId);
+  const p = a && patient(a.patientId);
+  const tpl = templateById(db().reminders.templateId) || templateByName('appointment_reminder');
+  if (!a || !p) return 'That appointment no longer exists.';
+  if (!tpl) return 'No reminder template is set up. Choose one in Settings.';
+  if (p.consent !== 'opted_in') return `${p.first} hasn't opted in to WhatsApp messages.`;
+  if (!sendTemplateTo([p.id], tpl, templateVars(tpl, p, a))) return sendBlock() || 'The reminder was not sent.';
+  update((st) => {
+    const x = find(st.appointments, apptId);
+    if (x) x.reminder = { sentAt: now(), state: 'sent' };
+  });
+  let at = 400;
+  for (const step of ['delivered', 'read', ...(Math.random() < 0.7 ? ['confirmed'] : [])]) {
+    at += 900 + Math.random() * 2200;
+    setTimeout(() => queueReminder(apptId, step), at);
+  }
+  return null;
+}
+
 // ---- Broadcasts -------------------------------------------------------------------
 /** Send a draft or scheduled broadcast. Returns false if it was not sent (already out, missing or WhatsApp disconnected). */
 export function sendBroadcast(id) {
@@ -318,6 +386,7 @@ export function sendBroadcast(id) {
   const n = audience(b.audience).ids.length;
   update((s) => {
     const x = find(s.broadcasts, id);
+    logActivity(s, { ico: 'megaphone', text: `${x.status === 'scheduled' ? 'sent the scheduled broadcast' : 'sent the broadcast'} {p}`, p: x.name, href: '#/campaigns', by: x.status === 'scheduled' ? null : s.meta.userId });
     x.status = 'sending';
     x.scheduledAt = null;
   });
@@ -351,6 +420,7 @@ export function savePatient(data, id = null) {
   for (let i = 2; taken.has(nid); i++) nid = `${base}-${i}`;
   update((s) => {
     s.patients.unshift({ id: nid, notes: [], allergies: [], conditions: [], lastCheckup: null, createdAt: now(), consentAt: data.consent === 'opted_in' ? now() : null, ...data });
+    logActivity(s, { ico: 'userPlus', text: 'registered {p} as a new patient', p: `${data.first} ${data.last}`, href: `#/patients/${nid}` });
   });
   return nid;
 }
@@ -385,6 +455,9 @@ export function setTag(pids, tag, add) {
 
 export function addPatientNote(pid, text) {
   update((s) => {
-    find(s.patients, pid)?.notes.push({ id: uid('pn'), at: now(), authorId: s.meta.userId, text });
+    const p = find(s.patients, pid);
+    if (!p) return;
+    p.notes.push({ id: uid('pn'), at: now(), authorId: s.meta.userId, text });
+    logActivity(s, { ico: 'note', text: "added a note to {p}'s record", p: `${p.first} ${p.last}`, href: `#/patients/${p.id}` });
   });
 }

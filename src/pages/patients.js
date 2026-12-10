@@ -92,7 +92,7 @@ export default {
       setHTML(R('stats'), [
         stat({ label: 'Patients', ico: 'users', tone: 'indigo', value: total, count: total, note: `${s.patients.filter((p) => p.tags.includes('kids')).length} under 16` }),
         stat({ label: 'New in 30 days', ico: 'userPlus', tone: 'violet', value: fresh, count: fresh, note: 'Added to the practice' }),
-        stat({ label: 'WhatsApp opt-in', ico: 'wa', tone: 'green', value: pct(opted / total), count: Math.round((opted / total) * 100), suffix: '%', note: `${s.patients.filter((p) => p.consent === 'pending').length} waiting for consent` }),
+        stat({ label: 'WhatsApp opt-in', ico: 'wa', tone: 'green', value: pct(opted / total), count: Math.round((opted / total) * 100), suffix: '%', note: `${s.patients.filter((p) => p.consent === 'pending').length} waiting for consent`, meter: opted / total }),
         stat({ label: 'Recalls due', ico: 'refresh', tone: 'amber', value: recalls, count: recalls, note: 'Yearly review is overdue' }),
       ]);
     }

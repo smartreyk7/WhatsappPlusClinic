@@ -1,11 +1,13 @@
 // Appearance preferences live apart from the demo data so a data reset keeps them.
 const KEY = 'wpp:prefs';
-const DEFAULTS = { theme: 'system', accent: 'indigo', density: 'comfortable' };
+const DEFAULTS = { theme: 'system', accent: 'harbor', density: 'comfortable' };
 const dark = window.matchMedia('(prefers-color-scheme: dark)');
 
 export function prefs() {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
+    const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+    if (saved.accent === 'indigo') saved.accent = 'harbor'; // renamed in the 2026 redesign
+    return { ...DEFAULTS, ...saved };
   } catch {
     return { ...DEFAULTS };
   }

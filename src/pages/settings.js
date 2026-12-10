@@ -55,10 +55,10 @@ const STEPS = [
   ['Get templates approved', 'Submit reminder and recall templates for review before going live.'],
 ];
 const ACCENTS = [
-  ['indigo', '#4f3fe0', 'Indigo'],
-  ['teal', '#0f766e', 'Teal'],
-  ['rose', '#be185d', 'Rose'],
-  ['ink', '#26252f', 'Ink'],
+  ['harbor', '#173c66', 'Harbor'],
+  ['teal', '#0b6b7d', 'Tide'],
+  ['rose', '#a3265f', 'Rose'],
+  ['ink', '#1c2530', 'Graphite'],
 ];
 const ORDER = [1, 2, 3, 4, 5, 6, 0];
 const checked = (c) => (c ? 'checked' : '');

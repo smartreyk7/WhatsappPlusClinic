@@ -4,7 +4,7 @@ import { icon, logo } from '../core/icons.js';
 import { db, update, subscribe } from '../core/store.js';
 import { now } from '../core/clock.js';
 import { time, rel } from '../core/format.js';
-import { unreadTotal, me } from '../core/select.js';
+import { unreadTotal, me, hoursFor, apptsOn } from '../core/select.js';
 import { toggleTheme, isDark } from '../core/prefs.js';
 import { avatar } from '../core/ui.js';
 import { BRAND } from '../config.js';
@@ -29,16 +29,16 @@ export function renderShell(root) {
     <button type="button" class="skip-link" data-action="skip-main">Skip to content</button>
     <div class="app" id="app-shell">
       <aside class="sidebar" aria-label="Main navigation">
-        <a class="brand" href="#/today">${logo(36)}<span><span class="brand__name">${BRAND}</span><span class="brand__sub" data-slot="clinic"></span></span></a>
-        <div class="side-actions">
-          <button type="button" class="side-search" data-action="open-palette">${icon('search', 15)} Search<span class="kbd">${isMac ? '⌘ K' : 'Ctrl K'}</span></button>
-          <button type="button" class="btn btn--primary btn--icon" data-action="new-menu" aria-label="Create new" title="Create new">${icon('plus', 18)}</button>
-        </div>
-        <nav class="nav">
-          <span class="nav__label">Workspace</span>
+        <a class="brand" href="#/today" aria-label="${BRAND}, today">${logo(40)}<span class="brand__text"><span class="brand__name">${BRAND}</span><span class="brand__sub" data-slot="clinic"></span></span></a>
+        <nav class="nav" aria-label="Main">
+          <span class="nav__ind" aria-hidden="true"></span>
           ${NAV.map(
-            ([path, label, ico]) => html`<a class="nav__item" href="#${path}" data-nav="${path}">${icon(ico, 18)}<span>${label}</span>${
-              path === '/inbox' ? html`<span class="nav__badge" data-slot="unread" hidden></span>` : ''
+            ([path, label, ico]) => html`<a class="nav__item" href="#${path}" data-nav="${path}">${icon(ico, 19)}<span class="nav__label">${label}</span>${
+              path === '/inbox'
+                ? html`<span class="nav__badge" data-slot="unread" hidden></span>`
+                : path === '/today'
+                  ? html`<span class="nav__badge nav__badge--now" data-slot="waiting" hidden></span>`
+                  : ''
             }</a>`,
           )}
         </nav>
@@ -51,15 +51,31 @@ export function renderShell(root) {
       <div class="main">
         <header class="topbar">
           <button type="button" class="btn btn--ghost btn--icon topbar__menu" data-action="nav-open" aria-label="Open menu">${icon('menu', 20)}</button>
-          <div class="topbar__head"><h1 class="topbar__title" data-slot="title"></h1><p class="topbar__sub" data-slot="sub"></p></div>
-          <div class="topbar__actions" data-slot="actions"></div>
+          <button type="button" class="top-search" data-action="open-palette" aria-label="Search" title="Search (${isMac ? '⌘ K' : 'Ctrl K'})">${icon('search', 16)}<span class="top-search__text">Search patients, chats, pages</span><span class="kbd">${isMac ? '⌘ K' : 'Ctrl K'}</span></button>
+          <a class="dayline" href="#/schedule" data-slot="dayline" hidden>
+            <span class="dayline__end" data-slot="day-open"></span>
+            <span class="dayline__body">
+              <span class="dayline__track"><span class="dayline__fill"></span></span>
+              <span class="dayline__ticks" data-slot="day-ticks"></span>
+              <span class="dayline__now"><span class="dayline__time" data-slot="day-now"></span></span>
+            </span>
+            <span class="dayline__end" data-slot="day-close"></span>
+            <span class="dayline__wait" data-slot="day-wait" hidden></span>
+          </a>
+          <span class="clock" data-slot="clockbox" title="Demo clock: the day starts at 10:30 and runs in real time"><span class="clock__dot"></span><span data-slot="clock"></span><span class="clock__tag">Demo</span></span>
           <div class="topbar__global">
-            <span class="clock" title="Demo clock: the day starts at 10:30 and runs in real time"><span class="clock__dot"></span><span data-slot="clock"></span><span class="clock__tag">Demo</span></span>
             <button type="button" class="btn btn--ghost btn--icon" data-action="theme-toggle" aria-label="Toggle dark mode" title="Toggle dark mode" data-slot="theme"></button>
             <button type="button" class="btn btn--ghost btn--icon" data-action="open-notifs" aria-label="Notifications" title="Notifications" data-slot="bell">${icon('bell', 19)}</button>
+            <button type="button" class="btn btn--primary" data-action="new-menu" aria-label="Create new">${icon('plus', 16)}<span class="topbar__new">New</span></button>
           </div>
         </header>
-        <main id="main-content" class="content" tabindex="-1"></main>
+        <main id="main-content" class="main-area" tabindex="-1">
+          <header class="page-head" data-slot="head">
+            <div class="page-head__text"><h1 class="page-head__title" data-slot="title"></h1><p class="page-head__sub" data-slot="sub"></p></div>
+            <div class="page-head__actions" data-slot="actions"></div>
+          </header>
+          <div class="content" data-slot="outlet"></div>
+        </main>
       </div>
     </div>`);
 
@@ -68,7 +84,10 @@ export function renderShell(root) {
     root,
     shell: root.querySelector('#app-shell'),
     topbar: root.querySelector('.topbar'),
+    head: slot('head'),
     title: slot('title'),
+    waiting: slot('waiting'),
+    clockbox: slot('clockbox'),
     sub: slot('sub'),
     actions: slot('actions'),
     unread: slot('unread'),
@@ -78,6 +97,12 @@ export function renderShell(root) {
     clock: slot('clock'),
     theme: slot('theme'),
     bell: slot('bell'),
+    day: slot('dayline'),
+    dayOpen: slot('day-open'),
+    dayClose: slot('day-close'),
+    dayTicks: slot('day-ticks'),
+    dayNow: slot('day-now'),
+    dayWait: slot('day-wait'),
   };
 
   on({
@@ -97,17 +122,68 @@ export function renderShell(root) {
   });
   window.addEventListener('scroll', () => els.topbar.classList.toggle('is-scrolled', window.scrollY > 4), { passive: true });
   window.addEventListener('hashchange', () => els.shell.classList.remove('is-nav-open'));
+  window.addEventListener('resize', () => placeIndicator(els.root.querySelector('.nav__item.is-active')), { passive: true });
   window.addEventListener('wpp:prefs', paintTheme);
   subscribe(paint);
   paint();
   paintTheme();
   tick();
   setInterval(tick, 15000);
-  return root.querySelector('#main-content');
+  drawDayline();
+  return slot('outlet');
+}
+
+// ---- The day line ---------------------------------------------------------------
+const compact = (t) => {
+  const d = new Date(t);
+  return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+let dayKey = '';
+let dayReady = false;
+
+/** First load: start the marker at opening time, then let it travel to the current time. */
+function drawDayline() {
+  dayReady = true;
+  els.day.style.setProperty('--p', '0');
+  requestAnimationFrame(() => requestAnimationFrame(paintDayline));
+}
+
+function paintDayline() {
+  const t = now();
+  const h = hoursFor(t);
+  const waiting = apptsOn(t).filter((a) => a.status === 'arrived').length;
+  els.waiting.hidden = !waiting;
+  els.waiting.textContent = waiting;
+  els.waiting.title = `${waiting} in the waiting room`;
+  els.day.hidden = !h;
+  els.topbar.classList.toggle('has-day', !!h);
+  if (!h) return; // Closed today: no line to draw; the clock stands in.
+  els.day.classList.toggle('is-closed', t < h.open || t > h.close);
+  const key = `${h.open}-${h.close}`;
+  if (key !== dayKey) {
+    dayKey = key;
+    els.dayOpen.textContent = compact(h.open);
+    els.dayClose.textContent = compact(h.close);
+    const ticks = [];
+    for (let at = Math.ceil(h.open / 3_600_000) * 3_600_000; at < h.close; at += 3_600_000) {
+      if (at > h.open) ticks.push(`<i class="dayline__tick" style="left:${(((at - h.open) / (h.close - h.open)) * 100).toFixed(2)}%"></i>`);
+    }
+    els.dayTicks.innerHTML = ticks.join('');
+  }
+  const p = Math.min(1, Math.max(0, (t - h.open) / (h.close - h.open)));
+  els.day.style.setProperty('--p', p.toFixed(4));
+  els.dayNow.textContent = compact(t);
+  els.dayWait.hidden = !waiting;
+  if (waiting) setHTML(els.dayWait, html`<b>${waiting}</b> waiting`);
+  els.day.setAttribute(
+    'aria-label',
+    `Clinic day: open ${time(h.open)} to ${time(h.close)}, now ${time(t)}${waiting ? `, ${waiting} waiting` : ''}. Open schedule.`,
+  );
 }
 
 export function setHeader({ title = '', sub = '', actions = '' } = {}) {
   if (!els) return;
+  els.head.hidden = !title;
   els.title.textContent = title;
   setHTML(els.sub, sub);
   setHTML(els.actions, actions);
@@ -117,12 +193,33 @@ export function setHeader({ title = '', sub = '', actions = '' } = {}) {
 export function markNav(path) {
   if (!els) return;
   const top = `/${path.split('/')[1] || ''}`;
+  let hit = null;
   els.root.querySelectorAll('[data-nav]').forEach((a) => {
     const active = a.dataset.nav === top;
     a.classList.toggle('is-active', active);
-    if (active) a.setAttribute('aria-current', 'page');
-    else a.removeAttribute('aria-current');
+    if (active) {
+      a.setAttribute('aria-current', 'page');
+      hit = a;
+    } else a.removeAttribute('aria-current');
   });
+  placeIndicator(hit);
+}
+
+/** One marker slides between nav rows, so a page change shows where you went. */
+function placeIndicator(a) {
+  const ind = els.root.querySelector('.nav__ind');
+  if (!ind) return;
+  ind.classList.toggle('is-on', !!a);
+  if (!a) return;
+  const first = !ind.dataset.placed;
+  if (first) ind.style.transition = 'none';
+  ind.style.transform = `translateY(${a.offsetTop}px)`;
+  ind.style.height = `${a.offsetHeight}px`;
+  if (first) {
+    ind.dataset.placed = '1';
+    void ind.offsetWidth;
+    ind.style.transition = '';
+  }
 }
 
 function paint() {
@@ -133,15 +230,20 @@ function paint() {
   els.clinic.textContent = s.clinic.name;
   const wa = s.whatsapp;
   els.wa.classList.toggle('is-off', !wa.connected);
+  const waText = wa.connected ? `WhatsApp connected · ${wa.number} · quality ${wa.quality}` : 'WhatsApp disconnected. Connect a number in Settings.';
+  els.wa.title = waText;
+  els.wa.setAttribute('aria-label', waText);
   setHTML(
     els.wa,
-    html`<span class="wa-status__dot"></span><span class="grow"><span class="wa-status__title">${wa.connected ? 'WhatsApp connected' : 'WhatsApp disconnected'}</span><span class="wa-status__sub ellipsis">${
+    html`${icon('wa', 20)}<span class="wa-status__dot"></span><span class="wa-status__text"><span class="wa-status__title">${wa.connected ? 'WhatsApp connected' : 'WhatsApp disconnected'}</span><span class="wa-status__sub ellipsis">${
       wa.connected ? `${wa.number} · quality ${wa.quality}` : 'Connect a number in Settings'
-    }</span></span>${icon('chevR', 14)}`,
+    }</span></span>`,
   );
   const u = me();
-  setHTML(els.me, html`${avatar(u.name, 'sm', u.id)}<div class="grow"><div class="me__name ellipsis">${u.name}</div><div class="me__role ellipsis">${u.role}</div></div>`);
+  els.me.title = `${u.name} · ${u.role}`;
+  setHTML(els.me, html`${avatar(u.name, 'sm', u.id)}<div class="me__text"><div class="me__name ellipsis">${u.name}</div><div class="me__role ellipsis">${u.role}</div></div>`);
   els.bell.classList.toggle('has-dot', s.notifications.some((x) => !x.read));
+  if (dayReady) paintDayline();
 }
 
 function paintTheme() {
@@ -150,6 +252,7 @@ function paintTheme() {
 
 function tick() {
   els.clock.textContent = time(now());
+  if (dayReady) paintDayline();
 }
 
 function openNewMenu(anchor) {

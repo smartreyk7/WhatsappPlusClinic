@@ -1,6 +1,7 @@
 // Single in-memory store persisted to localStorage, with a simple subscribe API.
 import { seed } from '../data/seed.js';
 import { addDays, startOfDay, DAY } from './format.js';
+import { deriveActivity } from './activity.js';
 
 const KEY = 'wpp:data:v1';
 // Timestamp fields that move with the calendar when the app is opened on a later day.
@@ -12,6 +13,8 @@ const subs = new Set();
 
 export function initStore() {
   state = load() || seed();
+  // Data saved before the activity log existed: rebuild one from what it already records.
+  if (!Array.isArray(state.activity)) state.activity = deriveActivity(state);
   state.rev = (state.rev || 0) + 1;
   save();
 
@@ -54,6 +57,7 @@ export function subscribe(fn) {
 
 export function reset() {
   state = seed();
+  state.activity = deriveActivity(state);
   state.rev = 1;
   save();
   subs.forEach((fn) => fn(state));

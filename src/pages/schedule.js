@@ -105,7 +105,7 @@ export default {
       const missed = list.filter((a) => a.status === 'no_show').length;
       setHTML(R('stats'), [
         stat({ label: 'Visits', ico: 'calendar', tone: 'indigo', value: list.length, count: list.length, note: `${seen} seen · ${missed} no-shows` }),
-        stat({ label: 'Booked capacity', ico: 'activity', tone: 'violet', value: pct(cap ? booked / cap : 0), count: cap ? Math.round((booked / cap) * 100) : 0, suffix: '%', note: `${Math.round(booked / 60)} of ${Math.round(cap / 60)} clinic hours` }),
+        stat({ label: 'Booked capacity', ico: 'activity', tone: 'violet', value: pct(cap ? booked / cap : 0), count: cap ? Math.round((booked / cap) * 100) : 0, suffix: '%', note: `${Math.round(booked / 60)} of ${Math.round(cap / 60)} clinic hours`, meter: cap ? booked / cap : 0 }),
         stat({ label: 'Open slots', ico: 'clock', tone: 'amber', value: open, count: open, note: `${slot}-minute slots left` }),
         stat({
           label: `Confirmed for ${shortDay(next)}`,
@@ -115,6 +115,7 @@ export default {
           count: nextList.length ? Math.round((confirmed / nextList.length) * 100) : 0,
           suffix: '%',
           note: `${confirmed} of ${nextList.length} visits`,
+          meter: nextList.length ? confirmed / nextList.length : 0,
         }),
       ]);
     }

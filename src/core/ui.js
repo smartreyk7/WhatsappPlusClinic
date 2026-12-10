@@ -16,11 +16,16 @@ export const empty = (title, text = '', ico = 'inbox', extra = '') =>
     text ? html`<p class="empty__text">${text}</p>` : ''
   }${extra}</div>`;
 
-export function stat({ label, value, count = '', dec = 0, suffix = '', note = '', ico = null, tone = '' }) {
+const TONE_VAR = { indigo: 'var(--primary)', amber: 'var(--now)', green: 'var(--wa)', red: 'var(--red)', sky: 'var(--sky)', violet: 'var(--violet)', teal: 'var(--teal)' };
+
+/** A stat tile. meter (0..1) draws a bar under the note for values that are a share of something. */
+export function stat({ label, value, count = '', dec = 0, suffix = '', note = '', ico = null, tone = '', meter = null }) {
+  const m = meter == null ? null : Math.max(0, Math.min(1, meter));
   return html`<div class="stat">
     <div class="stat__label">${ico ? html`<span class="stat__ico${tone ? ` is-${tone}` : ''}">${icon(ico, 14)}</span>` : ''}${label}</div>
     <div class="stat__value tnum" data-count="${count}" data-dec="${dec}" data-suffix="${suffix}">${value}</div>
     ${note ? html`<div class="stat__note">${note}</div>` : ''}
+    ${m == null ? '' : html`<span class="stat__meter" aria-hidden="true"><i data-meter style="width:${(m * 100).toFixed(1)}%;--m:${TONE_VAR[tone] || 'var(--primary)'}"></i></span>`}
   </div>`;
 }
 

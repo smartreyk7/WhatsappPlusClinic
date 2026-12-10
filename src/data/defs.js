@@ -50,6 +50,20 @@ export const TYPE_MINS = {
   'BP check': 15,
 };
 export const TYPES = Object.keys(TYPE_MINS);
+// Colour per visit type on the clinician timeline. Saffron stays reserved for "now".
+export const TYPE_COLOR = {
+  Consultation: 'var(--sky)',
+  'Follow-up': 'var(--teal)',
+  'Annual check-up': 'var(--primary)',
+  'Well-child check': 'var(--clin-3)',
+  Vaccination: 'var(--wa)',
+  'Blood test': 'var(--violet)',
+  'Skin check': 'var(--rose)',
+  Procedure: 'var(--red)',
+  ECG: 'var(--clin-4)',
+  Dressing: 'var(--gray)',
+  'BP check': 'var(--clin-1)',
+};
 
 export const REASONS = {
   Consultation: ['Persistent cough', 'Lower back pain', 'Headaches', 'Sore throat', 'Fatigue', 'Ear pain', 'Stomach upset', 'Knee pain', 'Rash', 'Fever'],

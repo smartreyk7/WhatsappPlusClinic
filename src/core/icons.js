@@ -31,6 +31,7 @@ const P = {
     '<path d="M5 4h3.5l2 5-2.5 1.5a11 11 0 0 0 5.5 5.5l1.5-2.5 5 2V19a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  pushpin: '<path d="M9 3.5h6l-.8 6.2 3.3 3.3H6.5l3.3-3.3z"/><path d="M12 13v7.5"/>',
   pin: '<path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/>',
   tag: '<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
   alert: '<path d="M10.3 4.2 2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4M12 17h.01"/>',
@@ -75,7 +76,8 @@ export function icon(name, size = 18, cls = '') {
 }
 
 export function logo(size = 36) {
+  // A chat bubble holding the day line: a vertical stroke with a saffron "now" dot.
   return raw(
-    `<svg class="brand__logo" width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="wpp-logo" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7464ff"/><stop offset="1" stop-color="#4330d4"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#wpp-logo)"/><path d="M16 7.5c-5 0-9 3.6-9 8.1 0 2.3 1 4.3 2.7 5.8L9 25l4.2-1.7c.9.3 1.8.4 2.8.4 5 0 9-3.6 9-8.1S21 7.5 16 7.5z" fill="#fff"/><path d="M16 12.2v7M12.5 15.7h7" stroke="#4b3ce0" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+    `<svg class="brand__logo" width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#173c66"/><path d="M16 7.5c-5 0-9 3.6-9 8.1 0 2.3 1 4.3 2.7 5.8L9 25l4.2-1.7c.9.3 1.8.4 2.8.4 5 0 9-3.6 9-8.1S21 7.5 16 7.5z" fill="#fff"/><path d="M16 11v9.2" stroke="#173c66" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="14.6" r="2.5" fill="#f2a516" stroke="#fff" stroke-width="1"/></svg>`,
   );
 }
