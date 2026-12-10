@@ -416,6 +416,7 @@
 .crow.is-unread .crow__time { color: var(--wa); font-weight: 700; }
 .crow__snip { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; color: var(--muted); }
 .crow__snip b { font-weight: 600; color: var(--ink-2); }
+.crow__snip .tick { display: inline-flex; margin-right: 3px; vertical-align: -3px; }
 .crow.is-unread .crow__snip { color: var(--ink-2); font-weight: 550; }
 .crow__foot { display: flex; align-items: center; gap: 4px; min-height: 20px; margin-top: 4px; }
 .crow__tpl { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 999px; border: 1px dashed var(--line); color: var(--muted); font-size: 11px; font-weight: 600; white-space: nowrap; }

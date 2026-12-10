@@ -59,6 +59,7 @@ export function upgrade(s) {
   delete r.offsets;
   for (const k of ['enabled', 'sendAt', 'templateId', 'askConfirm']) if (r[k] == null) r[k] = REMINDER_DEFAULTS[k];
   r.nudge ||= structuredClone(REMINDER_DEFAULTS.nudge);
+  if (s.whatsapp && s.whatsapp.simulate == null) s.whatsapp.simulate = true;
   if (!r.missed) {
     // First upgrade only: the missed-visit message arrives with its template. Deleting the
     // template later is the clinic's choice, so it is not put back on the next load.
@@ -615,6 +616,7 @@ export function seed() {
       verifyToken: 'rb-7f3k2m9q4t',
       fields: ['messages', 'message_template_status_update'],
       checklist: [true, true, true, false, false, true],
+      simulate: true,
     },
     reminders: structuredClone(REMINDER_DEFAULTS),
     autoReplies,

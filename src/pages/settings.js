@@ -5,7 +5,7 @@ import { icon } from '../core/icons.js';
 import { db, update, reset, exportJSON, checkBackup, replaceAll } from '../core/store.js';
 import { now } from '../core/clock.js';
 import { dayKey, num, pct, plural, parseHHMM, atTime, startOfDay, addDays, time, weekday, phoneDigits, DAY, HOUR, MIN } from '../core/format.js';
-import { me, patient, clinician, openAt, nextOpening, weeklyOpenHours, autoRepliesFor, hoursFor } from '../core/select.js';
+import { me, patient, clinician, openAt, nextOpening, weeklyOpenHours, autoRepliesFor, hoursFor, isOptOut } from '../core/select.js';
 import { templateById, templateVars, uid, nudgeable, sendNudges, missedTemplate } from '../core/ops.js';
 import { pill, avatar, ticks } from '../core/ui.js';
 import { STATUS, CONSENT, TYPE_COLOR, REMINDER_STATE } from '../data/defs.js';
@@ -466,6 +466,7 @@ export default {
         </section>
         <section class="card">
           <header class="card__head"><span class="card__icon">${icon('zap', 16)}</span><div class="grow"><h2 class="card__title">Go live</h2><p class="card__sub">${done} of ${STEPS.length} done. Until then this app runs on demo data in this browser.</p></div></header>
+          <div class="setting"><div class="setting__text"><div class="setting__title">Demo patients</div><div class="setting__desc">While the app runs on demo data, patients answer what you send and someone new writes in every minute or two. Their messages get your auto-replies.</div></div>${sw('data-change="set-sim"', wa.simulate !== false, 'Demo patients')}</div>
           <div class="golive__meter" aria-hidden="true"><i style="width:${((done / STEPS.length) * 100).toFixed(1)}%"></i></div>
           <div class="steps">${STEPS.map(
             ([title, desc], i) => html`<label class="step ${wa.checklist[i] ? 'is-done' : ''}"><input type="checkbox" class="checkbox" data-change="set-step" data-i="${i}" ${checked(wa.checklist[i])} /><div><div class="step__title">${title}</div><div class="step__desc">${desc}</div></div></label>`,
@@ -651,6 +652,8 @@ export default {
       const out = tryText.trim() ? autoRepliesFor(tryText, { at, firstContact: tryFirst }) : [];
       const kind = { keyword: 'Keyword reply', away: 'Away message', greeting: 'Greeting' };
       if (!tryText.trim()) return html`<p class="muted small">Type a message to see what goes back.</p>`;
+      if (isOptOut(tryText))
+        return html`<p class="try__none">${icon('shield', 15)}<span>${tryText.trim().toUpperCase()} is an opt-out keyword: the patient is marked as opted out and nothing goes back.</span></p>`;
       if (!out.length) return html`<p class="try__none">${icon('users', 15)}<span>Nothing goes out on its own. It waits in the inbox for a teammate.</span></p>`;
       return html`<ol class="try__list">${out.map(
         (o) => html`<li><span class="try__kind">${kind[o.kind]}${o.rule ? html` · <span class="kw">${o.rule.keyword}</span>` : ''}</span><span class="try__text">${o.text}</span></li>`,
@@ -1126,6 +1129,10 @@ export default {
             s.whatsapp.fields = FIELDS.filter((x) => f.has(x));
           }),
         'set-step': (el) => save((s) => (s.whatsapp.checklist[Number(el.dataset.i)] = el.checked)),
+        'set-sim': (el) => {
+          save((s) => (s.whatsapp.simulate = el.checked));
+          toast(el.checked ? 'Demo patients will start writing in again' : 'Demo patients paused');
+        },
         'set-rem-on': (el) => {
           save((s) => (s.reminders.enabled = el.checked));
           toast(el.checked ? 'Reminders turned on' : 'Reminders turned off');

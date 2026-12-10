@@ -3,6 +3,7 @@ import { initClock, now } from './core/clock.js';
 import { initStore, db } from './core/store.js';
 import { sendBroadcast, resumeDelivery } from './core/ops.js';
 import { renderShell } from './ui/shell.js';
+import { startSim } from './core/sim.js';
 import { startRouter } from './core/router.js';
 
 applyPrefs();
@@ -28,3 +29,6 @@ function runScheduler() {
 }
 setTimeout(runScheduler, 1500);
 setInterval(runScheduler, 30_000);
+
+// Demo patients: replies to what the clinic sends, and new messages now and then.
+startSim(() => leader);

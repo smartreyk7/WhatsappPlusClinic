@@ -142,7 +142,24 @@ export function nextFree(clinicianId, t, mins = 15) {
 export const unreadTotal = () => db().conversations.reduce((n, c) => n + (c.status === 'open' ? c.unread : 0), 0);
 export const lastMessage = (c) => c.messages[c.messages.length - 1];
 export const lastAt = (c) => lastMessage(c)?.at || 0;
-export const waitingOnUs = (c) => c.status === 'open' && lastMessage(c)?.dir === 'in';
+/** The last message a person wrote: internal notes and automatic replies don't count. */
+export function lastHuman(c) {
+  for (let i = c.messages.length - 1; i >= 0; i--) {
+    const m = c.messages[i];
+    if (m.dir === 'in' || (m.dir === 'out' && !m.auto)) return m;
+  }
+  return null;
+}
+// An away message or greeting doesn't answer the patient: they still wait for a person.
+// Someone who opted out can't be answered on WhatsApp, so they aren't waiting on us.
+export const waitingOnUs = (c) => c.status === 'open' && lastHuman(c)?.dir === 'in' && patient(c.patientId)?.consent !== 'opted_out';
+/** Does this message, on its own, opt the patient out (Settings > Privacy)? */
+export const isOptOut = (text) =>
+  (db().privacy.optOutWords || '')
+    .split(',')
+    .map((w) => w.trim().toUpperCase())
+    .filter(Boolean)
+    .includes(String(text).trim().toUpperCase());
 export const windowLeft = (c, t = now()) => (c?.lastInboundAt ? c.lastInboundAt + 24 * HOUR - t : -1);
 
 /** WhatsApp rules: consent first, then free-form replies only inside the 24-hour window. */

@@ -206,7 +206,7 @@ export default {
               <time class="crow__time">${last ? chatTime(last.at, t) : ''}</time>
             </span>
             <span class="crow__snip"><span class="ellipsis grow">${
-              last ? html`${last.dir === 'out' ? html`<b>You:</b> ` : last.dir === 'note' ? html`<b>Note:</b> ` : ''}${last.template && last.dir === 'out' ? `${last.template} template` : last.text}` : 'No messages yet'
+              last ? html`${last.dir === 'out' ? html`${ticks(last.status)}<b>${last.auto ? 'Auto:' : 'You:'}</b> ` : last.dir === 'note' ? html`<b>Note:</b> ` : ''}${last.template && last.dir === 'out' ? `${last.template} template` : last.text}` : 'No messages yet'
             }</span>${c.unread ? html`<span class="unread">${c.unread}</span>` : ''}</span>
             <span class="crow__foot">${labelPills(c)}${closed ? html`<span class="crow__tpl" title="The 24-hour window is closed">${icon('lock', 11)}Template only</span>` : ''}<span class="grow"></span>${
               who
@@ -344,7 +344,7 @@ export default {
           ? html`${icon('template', 13)} No reply window yet · start with an approved template`
           : state === 'closed'
             ? html`${icon('lock', 13)} Reply window closed · templates only until ${p.first} writes back`
-            : html`${icon('clock', 13)} Reply window <b>${dur(left)}</b> left`;
+            : html`${icon('clock', 13)} Reply window <b>${left > DAY - MIN ? '24 h' : dur(left)}</b> left`;
       el.className = `wbar is-${state}`;
       setHTML(
         el,
@@ -380,8 +380,12 @@ export default {
       let closedNoted = false;
       let prev = null;
       const out = [];
+      const closedWhen = (at) => {
+        const d = dayLabel(at, t);
+        return d === 'Today' ? `at ${time(at)}` : d === 'Yesterday' ? 'yesterday' : `on ${d}`;
+      };
       const windowLine = (at) =>
-        html`<div class="msg-sys">${icon('lock', 12)} Reply window closed ${dayLabel(at, t).toLowerCase() === 'today' ? `at ${time(at)}` : dayLabel(at, t).toLowerCase()} · templates only until ${patient(c.patientId).first} replies</div>`;
+        html`<div class="msg-sys">${icon('lock', 12)} Reply window closed ${closedWhen(at)} · templates only until ${patient(c.patientId).first} replies</div>`;
       for (const m of c.messages) {
         if (lastIn && !closedNoted && m.dir !== 'note' && m.at > lastIn + DAY) {
           out.push(windowLine(lastIn + DAY));
@@ -800,6 +804,7 @@ export default {
         },
         'ibx-unread': () => {
           const c = current();
+          select(null); // close it first, or it would be read again as soon as it re-renders
           patchConversation(c.id, { unread: Math.max(1, c.unread) });
           location.hash = '#/inbox';
         },
@@ -947,8 +952,15 @@ export default {
     return {
       update: (p) => select(p.id),
       refresh: () => {
-        if (convId && !conversation(convId)) select(null);
-        else renderAll();
+        if (convId && !conversation(convId)) return select(null);
+        // A message arriving in the conversation on screen is read as it lands; the
+        // divider marks where the new ones start.
+        const c = current();
+        if (c?.unread && document.visibilityState === 'visible') {
+          unreadMark = { id: c.id, count: c.unread };
+          return markRead(c.id); // the store update renders again
+        }
+        renderAll();
       },
       unmount() {
         clearInterval(timer);

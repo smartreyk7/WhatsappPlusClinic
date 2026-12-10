@@ -1,7 +1,7 @@
 // Write operations. Each returns enough to undo where the UI offers it.
 import { db, update } from './store.js';
 import { now } from './clock.js';
-import { patient, clinician, conversationFor, nextVisit, apptsOn, audience, OPEN_STATUSES } from './select.js';
+import { patient, clinician, conversationFor, nextVisit, apptsOn, audience, OPEN_STATUSES, autoRepliesFor, isOptOut } from './select.js';
 import { longDay, shortDay, time, slug, MIN } from './format.js';
 import { logActivity, dropActivity } from './activity.js';
 
@@ -48,9 +48,16 @@ function flushTicks() {
     }
   });
 }
+let readHook = null;
+/** Called once a sent message has been read: the demo uses it to have patients answer. */
+export const onMessageRead = (fn) => {
+  readHook = fn;
+};
 function simulateDelivery(convId, msgId) {
   setTimeout(() => queueTick(convId, msgId, 'delivered'), 700 + Math.random() * 900);
-  setTimeout(() => queueTick(convId, msgId, 'read'), 3200 + Math.random() * 5000);
+  const readAt = 3200 + Math.random() * 5000;
+  setTimeout(() => queueTick(convId, msgId, 'read'), readAt);
+  if (readHook) setTimeout(() => readHook(convId, msgId), readAt + 500);
 }
 
 /** Why nothing can be sent on WhatsApp right now, or null when sending is allowed. */
@@ -70,6 +77,45 @@ export function ensureConversation(pid) {
     id = newConversation(s, pid, s.meta.userId).id;
   });
   return id;
+}
+
+/**
+ * A patient's WhatsApp message arrives: what the webhook calls once the app has a server.
+ * The clinic's rules run in order: an opt-out keyword marks the patient as opted out and
+ * nothing is sent back; otherwise keyword replies, the away message or the greeting go out,
+ * as Settings > Auto-replies describes. Returns the conversation id.
+ */
+export function receiveMessage(pid, text, { label = null } = {}) {
+  const s = db();
+  const p = find(s.patients, pid);
+  if (!p || !s.whatsapp.connected || !String(text).trim()) return null;
+  const t = now();
+  const before = s.conversations.find((x) => x.patientId === pid);
+  const firstContact = !before || !before.messages.some((m) => m.dir === 'in');
+  const optOut = isOptOut(text);
+  let convId = null;
+  update((st) => {
+    const c = st.conversations.find((x) => x.patientId === pid) || newConversation(st, pid);
+    const pt = find(st.patients, pid);
+    convId = c.id;
+    c.messages.push({ id: uid('m'), dir: 'in', text, at: t });
+    c.lastInboundAt = t;
+    c.unread += 1;
+    c.status = 'open';
+    if (label && !c.labels.includes(label)) c.labels.push(label);
+    if (optOut && pt.consent !== 'opted_out') {
+      pt.consent = 'opted_out';
+      c.messages.push({ id: uid('m'), dir: 'note', text: `${pt.first} sent ${text.trim().toUpperCase()}, so they are now opted out of WhatsApp messages.`, at: t + 1, authorId: null });
+    }
+    st.notifications.unshift({ id: uid('n'), at: t, text: `${pt.first} ${pt.last}: ${text.length > 70 ? `${text.slice(0, 67)}…` : text}`, href: `#/inbox/${c.id}`, read: false, ico: 'wa', tone: 'green' });
+    if (st.notifications.length > 60) st.notifications.length = 60;
+  });
+  // Automatic replies follow the same consent rule as a person replying.
+  const allowed = p.consent === 'opted_in' || (p.consent === 'pending' && !s.privacy.requireOptIn);
+  if (!optOut && allowed) {
+    autoRepliesFor(text, { at: t, firstContact }).forEach((r, i) => setTimeout(() => sendMessage(convId, { text: r.text, auto: true }), 1200 + i * 900));
+  }
+  return convId;
 }
 
 export function sendMessage(convId, { text, template = null, buttons = null, auto = false } = {}) {
