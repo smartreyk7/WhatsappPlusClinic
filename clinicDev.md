@@ -4,7 +4,7 @@ This file is the source of truth for building the app: what it is, where it stan
 built, how every change is made and checked, and what comes next. The `/clinicdev` command
 reads it before each task and writes progress back into it, so keep it current.
 
-Last updated 2026-12-10, after commit `dac4654`.
+Last updated 2026-12-11, after commit `73270db` (H1 done, not yet committed).
 
 ## Contents
 
@@ -96,7 +96,6 @@ patients, the schedule, reminders, broadcasts, reports and settings, in one plac
 | Demo engine | none | Seeded data per day (fixed random seed), `upgrade()` for saved data, demo clock, delivery ticks, reminder outcomes, broadcast scheduler, demo patients (`src/core/sim.js`), restore with date shift. | all of the above |
 
 Known gaps (each is a task in phase 1):
-- Dialogs and drawers stay open after the page changes.
 - A full browser storage fails without saying so.
 - "Keep conversations for" and the clinic time zone are stored but not used.
 - Patients is a sideways-scrolling table on phones.
@@ -317,6 +316,8 @@ Every task passes all of these before it is reported as done.
   modules, with the stored data checked.
 - [ ] The rest still works: Today, Inbox, Patients, Schedule, Campaigns, Reports and Settings
   open with a clean console. `verify-headless.sh` with no routes checks all of them.
+- [ ] The automated tests for the touched areas pass: `/clinicqa changed` (smoke plus the
+  suites for the changed files). No new failures; known issues stay listed under their tasks.
 - [ ] Test data is left as found.
   - The headless browser has its own storage, which is why it is the default.
   - In the owner's Chrome, back up `wpp:data:v1` before testing and restore or revert after,
@@ -327,6 +328,9 @@ Every task passes all of these before it is reported as done.
 **Tools.**
 - **Headless browser.** `.claude/skills/clinicdev/scripts/verify-headless.sh [routes…]`, using
   gstack browse.
+- **Automated tests.** `/clinicqa` runs about 200 tests in the headless browser
+  (`.claude/skills/clinicqa/scripts/run-qa.sh`; `--changed`, `--suites`, `--tests`). Test runs
+  and `verify-headless.sh` share one headless browser, so don't run them at the same time.
 - **Chrome.** When it is connected (the owner can watch), use the claude-in-chrome tools: an
   iframe of 1000 or 390 px for widths, and `document.documentElement.dataset.theme='dark'` for
   dark mode.
@@ -405,7 +409,7 @@ only have blocked tasks left.
 
 ### Phase 1: Harden the demo
 
-- [ ] **H1** Close dialogs and drawers when the page changes · S
+- [x] **H1** Close dialogs and drawers when the page changes · S
   - Why: the router closes popovers on navigation but not modals or drawers. Back, Forward or a
     link inside a drawer leaves it open over the next page.
   - Do:
@@ -416,6 +420,9 @@ only have blocked tasks left.
     - With Schedule › To rebook open, Back closes it.
     - A confirm dialog closed this way returns "cancel".
     - Focus lands on the new page.
+  - Done: 2026-12-11 · Any page change (a link, Back, Forward) closes every dialog, drawer and
+    the search palette, top one first, as Cancel would. When focus was inside one, it moves to
+    the page instead of back to the old page's button. /clinicqa SMK-09 checks all three.
 - [ ] **H2** Warn when browser storage is full · S
   - Why: `save()` in `store.js` swallows the error. Work goes on in memory and is lost on
     reload, without a word.
@@ -485,6 +492,17 @@ only have blocked tasks left.
     - Add a polite live region for new inbox messages.
     - Check reduced motion.
   - Done when: the findings are fixed or listed as tasks, and section 5 notes any new rule.
+  - Found by /clinicqa (2026-12-10):
+    - A11Y-03: the date picker on Schedule (`sch-date`, day and week) has no label.
+    - A11Y-10: 37 text elements are under 4.5:1 in light mode, many at 3.99:1, for example the
+      sidebar badges, the "Remind tomorrow" button, the change figures and the chat times on
+      Today.
+    - A11Y-11: 4 are under the minimum in dark mode: the timeline hour labels, activity times,
+      "Not booked" on Patients, and the reminder ruler numbers (2.07:1).
+    - TOD-16: the Today range (2W / 30D) and team activity (All / Mine) buttons render
+      `aria-pressed=""`, because `html` drops `true` and `false` (`src/core/dom.js:19`). Wrap
+      the value in `String(…)` at `src/pages/today.js:604` and `:699`, as other pages do.
+    - These tests pass once the task is done.
 - [ ] **H9** Write the README · S
   - Do: what the app is, how to run, build and check it, the folder map in brief, and pointers
     to this plan and to the public demo.
@@ -497,8 +515,71 @@ only have blocked tasks left.
     - Fix hotspots: memoise per revision, and skip re-rendering what hasn't changed.
   - Done when: `refresh` is under about 30 ms on Today, Inbox and Schedule, and Reports paints
     in under 300 ms on a mid-range laptop.
+  - Found by /clinicqa PERF-04 (2026-12-10): with twice the data, Today redraws in 31 ms and
+    Schedule (day) in 33 ms. Everything else is within target.
+- [ ] **H11** Another tab's changes can show stale records · S
+  - Why: `idx()` in `src/core/select.js` rebuilds its lookups only when `rev` changes. When this
+    tab adopts another tab's data (the `storage` event in `store.js`) and that data carries the
+    same `rev`, as happens when both tabs made the same number of changes, pages keep showing
+    the old patients, visits and chats until the next change.
+  - Do: rebuild the index when the state object itself changes too (keep `state` in the cache
+    and compare it), or bump `rev` past the current one when adopting other data.
+  - Done when: /clinicqa PER-05 passes.
+- [ ] **H12** Fields changed by the app show their old value after a redraw · S
+  - Why: Patient record and Settings redraw with `keepInputs(root, render)`
+    (`src/pages/patient.js:331`, `src/pages/settings.js:1193`). `keepInputs`
+    (`src/core/dom.js:44`) puts back the previous value of every named field, so a value the
+    app itself changed loses to the old one on screen:
+    - Undo a consent change on a record: the store says Pending, the menu still says Opted in.
+      The same happens when a patient opts out in the inbox while their record is open.
+    - Settings › WhatsApp › New verify token: the store has the new token, but the field (and
+      its Copy button) still give the old one.
+  - Do: keep typed values only for the field that has focus or was edited since the last
+    render (mark it on `input`), and let every other field take the stored value. Check the
+    other Settings fields that code can change: restore, reset and Copy hours.
+  - Done when: /clinicqa PAT-15 and SET-23 pass.
+- [ ] **H13** To rebook suggests times the booking form can't book · S
+  - Why: the To rebook drawer suggests `nextOpenSlot` (`src/pages/schedule.js:186`), which
+    finds free time in 5-minute steps (`nextFree` in `src/core/select.js`). The booking form
+    only offers times on its `slotMins` grid from opening time (`src/ui/forms.js:169`). When
+    the suggestion isn't on the grid, the form quietly swaps in the nearest free grid time
+    (`src/ui/forms.js:191`), which can be hours away: "Next free: 9:20" opened the form at
+    15:15.
+  - The same mismatch on the planner (found 2026-12-11): a click on free time snaps down to
+    the grid (`slotAt`, `src/pages/schedule.js:539`). Right after a visit that ends off the
+    grid, the free time looks bookable but says "That time is already booked": Dr c1 is free
+    from 11:50, and a click at 11:51 snaps to 11:45.
+  - Do: suggest only times on the form's grid (opening time plus whole `slotMins` steps,
+    skipping lunch), or let the form keep a free time that is off the grid. On the planner,
+    snap a click to the first free start at or after the slot it falls in (the end of the
+    visit before it), so visible free time can always be booked.
+  - Done when: /clinicqa SCH-13 and SCH-19 pass.
+- [ ] **H14** Today: the Reminders card hides its Send button at 1000 px · S
+  - Why: found by the /clinicqa visual pass. In the grid layout every tile body is
+    `.tile-fill` (`flex: 1 1 0; overflow: auto`, `src/styles/components.css:125`). At 1000 px
+    the "Reminders for tomorrow" body (`src/pages/today.js:346`) holds 347 px of content in
+    268 px, because `.remind__foot` wraps onto two lines. The card's main action, "Send 21
+    reminders", and the "patients not on WhatsApp" note sit under an inner scroll that is easy
+    to miss. The screenshot shows the button cut in half. At 1528 px it fits (268 of 268).
+  - Do: size the tile to its content when the grid row is measured, or keep `.remind__foot`
+    out of the scrolling part so it stays pinned at the bottom of the card. Check the other
+    tiles at 1000 px for the same thing.
+  - Done when: at 1000, 1528 and 390 px the Send button and the note are fully visible
+    without scrolling inside the card.
+- [ ] **H15** Today: the Visits chart cuts off its last date label · S
+  - Why: found by the /clinicqa visual pass. The x-axis labels are centred on their day
+    (`text-anchor: middle`), and `.trend__chart` clips its content
+    (`overflow: hidden`, `src/styles/pages.css:230`). The last label ("Dec 10") ends past the
+    chart's right edge (962 px against 959 px at 1000 px wide), so it shows as "Dec 1". This
+    happens at 1000 and 1528 px, in both themes.
+  - Do: anchor the first and last labels to the inside (`start`/`end`), or leave a right
+    inset in the chart's scale that is as wide as half a label.
+  - Done when: every axis label is fully inside the chart box at all three widths.
 
 ### Phase 2: Tests and CI
+
+`/clinicqa` (a local skill) already runs about 200 of these checks in a headless browser. T1
+to T3 bring committed tests that anyone can run and that CI can run on every push.
 
 - [ ] **T1** Unit tests for the rules that matter · M
   - Why: WhatsApp rules, rebooking, reminders and restore are easy to break silently.
@@ -756,10 +837,20 @@ The owner decides these; tasks that need one wait until it is marked `[x]` with 
 
 Newest first. One line per task or session: date, task, what changed, files, commit.
 
+- 2026-12-11 · H1 · Dialogs and drawers close when the page changes: `closeOverlays()` in
+  the overlay module, called by the router; an open confirm answers "cancel"; focus moves to
+  the new page. Files: `src/ui/overlay.js`, `src/core/router.js`.
+- 2026-12-11 · QA · `/clinicqa` visual pass (39 of 39 shots with no overflow or console
+  errors). Reviewing the screenshots found H14 (Reminders card hides its Send button at
+  1000 px) and H15 (Visits chart cuts off its last date label). Files: `clinicDev.md`.
+- 2026-12-10 · QA · Added the local `/clinicqa` command (`.claude/skills/clinicqa/`): 209
+  tests in 13 suites run in the headless browser, plus screenshots at three widths and in dark
+  mode. Its first runs found H11, H12 and H13, added findings to H8 and H10, and the quality
+  gate now includes `/clinicqa changed`. Files: `clinicDev.md`.
 - 2026-12-10 · P0.9 · Wrote this plan and the `/clinicdev` command
   (`.claude/skills/clinicdev/`: `SKILL.md` and the scripts plan-status, safe-stage, deploy-demo,
   verify-headless, cleanup-headless). D11 decided: the plan is committed; the command stays
-  local. Files: `clinicDev.md`.
+  local. Files: `clinicDev.md`. · `73270db`
 - 2026-12-10 · P0.8 · Schedule To rebook, CSV run sheet, week booked share · `dac4654`
 - 2026-12-10 · P0.7 · Demo patients, auto-replies and opt-out in the inbox · `00a4304`
 - 2026-12-10 · P0.6 · Patients list and record · `d9f2a05`
