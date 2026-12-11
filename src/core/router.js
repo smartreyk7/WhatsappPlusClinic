@@ -2,7 +2,7 @@
 import { subscribe } from './store.js';
 import { enter, countUp } from './anim.js';
 import { markNav, setHeader } from '../ui/shell.js';
-import { closePopovers } from '../ui/overlay.js';
+import { closeOverlays } from '../ui/overlay.js';
 import today from '../pages/today.js';
 import inbox from '../pages/inbox.js';
 import patients from '../pages/patients.js';
@@ -64,7 +64,8 @@ export function startRouter(outlet) {
       location.replace('#/today');
       return;
     }
-    closePopovers();
+    // A dialog or drawer belongs to the page it was opened on (Back, Forward, a link inside it).
+    if (closeOverlays()) outlet.closest('[tabindex]')?.focus({ preventScroll: true });
     markNav(path);
     if (current && current.page === m.page && current.inst.update) {
       current.inst.update(m.params);

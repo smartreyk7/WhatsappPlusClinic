@@ -62,7 +62,9 @@ export function openModal({ title = '', sub = '', body = '', foot = '', size = '
     setBody: (content) => setHTML(panel.querySelector('.modal__body'), content),
     setFoot: (content) => setHTML(panel.querySelector('.modal__foot'), content),
   };
-  function close() {
+  // `restoreFocus: false` when the page is changing: focus then goes to the new page, not back
+  // to the button that opened this.
+  function close({ restoreFocus = true } = {}) {
     if (closed) return;
     closed = true;
     off();
@@ -70,7 +72,7 @@ export function openModal({ title = '', sub = '', body = '', foot = '', size = '
     onClose?.();
     Promise.all([popOut(panel, kind === 'drawer' ? { x: 32 } : { y: 8, scale: 0.98 }), fade(backdrop, 0)]).then(() => {
       wrap.remove();
-      if (prevFocus && document.contains(prevFocus)) prevFocus.focus?.();
+      if (restoreFocus && prevFocus && document.contains(prevFocus)) prevFocus.focus?.();
     });
   }
 
@@ -97,6 +99,19 @@ export const openDrawer = (opts) => openModal({ ...opts, kind: 'drawer' });
 
 export function closePopovers() {
   [...popovers].forEach((p) => p.close());
+}
+
+/**
+ * Close every popover, modal, drawer and the search palette, top one first, as Cancel would:
+ * `onClose` runs and an open confirmDialog resolves as cancelled. The router calls this when the
+ * page changes. Returns true when focus was inside one of them, so the caller can move it.
+ */
+export function closeOverlays() {
+  closePopovers();
+  const open = stack.slice();
+  const hadFocus = open.some((o) => o.el.contains(document.activeElement));
+  open.reverse().forEach((o) => o.close({ restoreFocus: false }));
+  return hadFocus;
 }
 
 /** Anchored popover. Clicking an action inside closes it unless the action sits in [data-keep]. */
