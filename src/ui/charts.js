@@ -155,7 +155,8 @@ export function lineChart({ labels, series, height = 230, width = 680, yMax = nu
     })
     .join('');
   const xLabels = labels
-    .map((l, i) => ((n - 1 - i) % labelEvery === 0 ? `<text x="${x(i)}" y="${height - 6}" text-anchor="middle">${esc(l)}</text>` : ''))
+    // Without end labels the last point sits at the edge: end its label there so it isn't cut off.
+    .map((l, i) => ((n - 1 - i) % labelEvery === 0 ? `<text x="${x(i)}" y="${height - 6}" text-anchor="${i === n - 1 && n > 1 && !endLabels ? 'end' : 'middle'}">${esc(l)}</text>` : ''))
     .join('');
   const defs = [];
   const lines = series
@@ -267,7 +268,8 @@ export function columns({ labels, series, width = 680, height = 230, yFmt = (v) 
   const xLabels = labels
     .map((l, i) =>
       (n - 1 - i) % labelEvery === 0 || i === strong
-        ? `<text x="${r1(pad.l + i * step + step / 2)}" y="${height - 6}" text-anchor="middle"${i === strong ? ' class="is-strong"' : ''}>${esc(l)}</text>`
+        ? // The last label ends at its column's right edge, so a wide one stays inside the chart.
+          `<text x="${r1(pad.l + i * step + (i === n - 1 ? step : step / 2))}" y="${height - 6}" text-anchor="${i === n - 1 ? 'end' : 'middle'}"${i === strong ? ' class="is-strong"' : ''}>${esc(l)}</text>`
         : '',
     )
     .join('');
