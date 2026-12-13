@@ -4,7 +4,7 @@ This file is the source of truth for building the app: what it is, where it stan
 built, how every change is made and checked, and what comes next. The `/clinicdev` command
 reads it before each task and writes progress back into it, so keep it current.
 
-Last updated 2026-12-13, after commit `6da59e6` (H2, H3, H5, H6, H7 and H8 done, not yet committed; D5–D9 decided; H11, H12 and H13 done; small phase 1 fixes first, then phase 4).
+Last updated 2026-12-13, after commit `8b90c6e` (H14 and H15 done, H16 done in the local tests; phase 1 trimmed; B1 next).
 
 ## Contents
 
@@ -446,7 +446,7 @@ only have blocked tasks left.
     - Clear it once a save succeeds.
   - Done when: with `localStorage.setItem` stubbed to throw, the warning appears once. After the
     stub is removed, the next change clears it.
-  - Done: 2026-12-13 · `save()` announces a change between saving and failing (`wpp:save`);
+  - Done: 2026-12-13 · `e7214fa` · `save()` announces a change between saving and failing (`wpp:save`);
     the app shows one lasting warning toast linking to Settings › Data and removes it on the
     next good save. `toast()` gained `timeout: 0` (lasting), `link`, and returns its dismiss.
     The copy says "reset the demo data" instead of "clear old chats", which nothing can do yet
@@ -462,7 +462,7 @@ only have blocked tasks left.
     - Show the last clean-up under the setting.
   - Done when: a unit-style check with old messages passes. Lowering the setting removes older
     messages after reload, and Settings › Data shows the smaller size.
-  - Done: 2026-12-13 · `purgeOldMessages()` and `applyRetention()` in `ops.js` remove messages
+  - Done: 2026-12-13 · `e7214fa` · `purgeOldMessages()` and `applyRetention()` in `ops.js` remove messages
     and notes older than the setting. A resolved chat emptied this way is deleted; an open one
     stays hidden with its unread count cleared. Runs on load and daily (scheduler tab), logs
     "Automation removed N messages older than M months", and stores `privacy.lastCleanup`
@@ -484,7 +484,7 @@ only have blocked tasks left.
     - Keep selection and the bulk bar.
   - Done when: at 390 px all of it is visible without sideways scrolling, selection and bulk
     actions work, and 1000 px is unchanged.
-  - Done: 2026-12-13 · Below 640 px each row is a card: checkbox, name and phone, chat and
+  - Done: 2026-12-13 · `e7214fa` · Below 640 px each row is a card: checkbox, name and phone, chat and
     menu buttons; next visit with its status beside the consent pill; tags (hidden when
     none). Age, clinician and last visit stay on the record. The header keeps select-all and
     the Patient sort. CSS in `pages.css` plus cell class names; 640 px and wider unchanged.
@@ -498,7 +498,7 @@ only have blocked tasks left.
     - Add "Switch user" to the account menu for the demo (Maya, Admin; Tom, Member).
   - Done when: as Tom, settings can't be changed and the reason shows; as Maya, nothing changes.
     The rules are written into section 5.
-  - Done: 2026-12-13 · `can('settings')` in `select.js`. For non-Admins every Settings
+  - Done: 2026-12-13 · `e7214fa` · `can('settings')` in `select.js`. For non-Admins every Settings
     section but Appearance sits in a disabled `<fieldset>` under "Only admins can change these
     settings. Ask Maya Fernandes or Ines Duarte." The sidebar's user block opens "Demo: switch
     user" (active front-desk staff; `switchUser` in `ops.js`). Rule 15 in section 5. Note:
@@ -515,7 +515,7 @@ only have blocked tasks left.
     - auto-reply texts are filled in
     Show a pass or fix list that links to each setting. The real test message comes in B5.
   - Done when: each failing condition is reported with a link, and a correct setup passes.
-  - Done: 2026-12-13 · "Check setup" (connected or not) shows a live list of the seven checks
+  - Done: 2026-12-13 · `e7214fa` · "Check setup" (connected or not) shows a live list of the seven checks
     under the Connection card: "All 7 checks pass", or "N things to fix before going live"
     with a Fix per item. Fix focuses the field on the same page (callback URL, token, the
     messages chip), opens Reminders, Campaigns › Templates or Auto-replies, or opens Connect.
@@ -541,7 +541,7 @@ only have blocked tasks left.
       `aria-pressed=""`, because `html` drops `true` and `false` (`src/core/dom.js:19`). Wrap
       the value in `String(…)` at `src/pages/today.js:604` and `:699`, as other pages do.
     - These tests pass once the task is done.
-  - Done: 2026-12-13 · Text contrast is at least 4.5:1 on 22 views in both themes (main
+  - Done: 2026-12-13 · `e7214fa` · Text contrast is at least 4.5:1 on 22 views in both themes (main
     pages, a patient record, an open chat, every settings section, templates, the composer,
     the week view, the palette and the New menu): `--muted`, `--wa`, `--wa-strong`, `--red`,
     `--teal` and `--gray` darkened a little, `.faint` text now uses `--muted`, and four small
@@ -558,7 +558,8 @@ only have blocked tasks left.
   - Do: what the app is, how to run, build and check it, the folder map in brief, and pointers
     to this plan and to the public demo.
   - Done when: a new developer can run the app from the README alone.
-- [ ] **H10** Performance at twice the data · M
+  - Needs: B2 (decided 2026-12-13: write it once, with the server, instead of twice)
+- [x] **H10** Performance at twice the data · M
   - Why: every store change refreshes the page; Reports does heavy sums; data grows with demo
     patients.
   - Do:
@@ -568,6 +569,9 @@ only have blocked tasks left.
     in under 300 ms on a mid-range laptop.
   - Found by /clinicqa PERF-04 (2026-12-10): with twice the data, Today redraws in 31 ms and
     Schedule (day) in 33 ms. Everything else is within target.
+  - Done: 2026-12-13 · No code change needed: PERF-04 passed in five full runs on
+    2026-12-13 (the borderline 31–33 ms came down with H11's cache fix and H12). Its
+    `known: 'H10'` is removed, so a slowdown now shows as a failure.
 - [x] **H11** Another tab's changes can show stale records · S
   - Why: `idx()` in `src/core/select.js` rebuilds its lookups only when `rev` changes. When this
     tab adopts another tab's data (the `storage` event in `store.js`) and that data carries the
@@ -576,7 +580,7 @@ only have blocked tasks left.
   - Do: rebuild the index when the state object itself changes too (keep `state` in the cache
     and compare it), or bump `rev` past the current one when adopting other data.
   - Done when: /clinicqa PER-05 passes.
-  - Done: 2026-12-13 · `idx()` keeps the state object in its cache and rebuilds when the
+  - Done: 2026-12-13 · `e7214fa` · `idx()` keeps the state object in its cache and rebuilds when the
     object changes, not only when `rev` does, so another tab's data, Reset and Restore always
     show at once. PER-05 passes.
 - [x] **H12** Fields changed by the app show their old value after a redraw · S
@@ -592,7 +596,7 @@ only have blocked tasks left.
     render (mark it on `input`), and let every other field take the stored value. Check the
     other Settings fields that code can change: restore, reset and Copy hours.
   - Done when: /clinicqa PAT-15 and SET-23 pass.
-  - Done: 2026-12-13 · `keepInputs` keeps a field's value only when the user changed it from
+  - Done: 2026-12-13 · `d679377` · `keepInputs` keeps a field's value only when the user changed it from
     what the last render drew (`defaultValue`, `defaultChecked`, `defaultSelected`); every
     other field shows the new render. Consent undo, a new verify token and Copy Monday's
     hours now show on screen; a half-typed note or a field being typed in still survives a
@@ -613,14 +617,14 @@ only have blocked tasks left.
     snap a click to the first free start at or after the slot it falls in (the end of the
     visit before it), so visible free time can always be booked.
   - Done when: /clinicqa SCH-13 and SCH-19 pass.
-  - Done: 2026-12-13 · The booking form keeps the time it was opened with (a To rebook
+  - Done: 2026-12-13 · `e7214fa` · The booking form keeps the time it was opened with (a To rebook
     suggestion, a planner or timeline click, the visit being moved) as an extra choice when
     it is free and off the grid, instead of swapping in another time; Save accepts it. A
     planner click just after a visit that ends inside a slot starts at that visit's end
     (`endOf` is now exported from `select.js`). Checked on Monday Dec 14: a click after a
     visit ending at 9:40 opened and booked 9:40; an 8:35 suggestion opened at 8:35. SCH-13
     passes; SCH-19 skips on a closed day (H16) and its case was checked by hand.
-- [ ] **H14** Today: the Reminders card hides its Send button at 1000 px · S
+- [x] **H14** Today: the Reminders card hides its Send button at 1000 px · S
   - Why: found by the /clinicqa visual pass. In the grid layout every tile body is
     `.tile-fill` (`flex: 1 1 0; overflow: auto`, `src/styles/components.css:125`). At 1000 px
     the "Reminders for tomorrow" body (`src/pages/today.js:346`) holds 347 px of content in
@@ -632,7 +636,13 @@ only have blocked tasks left.
     tiles at 1000 px for the same thing.
   - Done when: at 1000, 1528 and 390 px the Send button and the note are fully visible
     without scrolling inside the card.
-- [ ] **H15** Today: the Visits chart cuts off its last date label · S
+  - Done: 2026-12-13 · The Send button and the "not on WhatsApp" note moved into a pinned
+    card footer (`.card__foot`, kept from shrinking in the grid like the header). On cards
+    400–560 px wide the four numbers stay in one compact row (two rows only below 400 px),
+    and the progress bar no longer collapses to nothing (it was squeezed at every width).
+    Measured at 1528, 1000 (light and dark) and 390: everything visible. Other tiles that
+    scroll at 1000 px are the long lists (WhatsApp, Recalls due), which is intended.
+- [x] **H15** Today: the Visits chart cuts off its last date label · S
   - Why: found by the /clinicqa visual pass. The x-axis labels are centred on their day
     (`text-anchor: middle`), and `.trend__chart` clips its content
     (`overflow: hidden`, `src/styles/pages.css:230`). The last label ("Dec 10") ends past the
@@ -641,7 +651,12 @@ only have blocked tasks left.
   - Do: anchor the first and last labels to the inside (`start`/`end`), or leave a right
     inset in the chart's scale that is as wide as half a label.
   - Done when: every axis label is fully inside the chart box at all three widths.
-- [ ] **H16** /clinicqa tests fail when today is a closed day · S
+  - Done: 2026-12-13 · In the shared charts (`src/ui/charts.js`) the last x-axis label ends
+    at its point (line charts without end values) or at its column's right edge (column
+    charts), instead of being centred past the edge. Measured on Today (2W and 30D) and
+    both Reports charts at 1528, 1000 and 390: no label cut off, none closer than 3 px. The
+    Reports "Visits per week" chart had the same cut-off ("This week" at 390 px).
+- [x] **H16** /clinicqa tests fail when today is a closed day · S
   - Why: found on Sunday 2026-12-13. Eight tests assume today is a working day and fail with
     or without any change: RUL-06 (next opening lands a week late), OPS-03 (the away reply
     fires), OPS-12 to OPS-15 (no visit today, so `undefined.id`), SCH-01 and SCH-04. A red run
@@ -650,13 +665,22 @@ only have blocked tasks left.
     or pick visits and hours relative to the next open day instead of today.
   - Done when: `run-qa.sh --tests RUL-06,OPS-03,OPS-12,OPS-13,OPS-14,OPS-15,SCH-01,SCH-04`
     passes on a Sunday and on a weekday.
-- [ ] **H18** Check contrast in the teal, rose and ink accents · S
+  - Done: 2026-12-13 · Test-only fixes in the local /clinicqa suites, no app change: RUL-06
+    takes Monday as the day after its Sunday; OPS-03 expects only the away message when the
+    clinic is closed; OPS-12 to OPS-15 use the next working day's visits when today is
+    closed; SCH-01 expects Previous to land on the open day before, then returns with
+    Today; SCH-04 uses the next open day. All 8 pass on Sunday, and the rules, ops and
+    schedule suites pass in full (58). Not yet run on a weekday: there each change takes
+    the same path as before.
+- [-] **H18** Check contrast in the teal, rose and ink accents · S
   - Why: H8 checked contrast with the default accent only. The other accents change
     `--primary` and the colours that follow it.
   - Do: run the same contrast scan with `data-accent` set to `teal`, `rose` and `ink`, in both
     themes, and fix any token under 4.5:1 (3:1 for large text).
   - Done when: the scan is clean for every accent in both themes.
-- [ ] **H17** Demo chats grow without limit · S
+  - Dropped for now: 2026-12-13 · the accent themes are a demo extra. If the real app keeps
+    them, check them in phase 5 before the first clinic goes live.
+- [-] **H17** Demo chats grow without limit · S
   - Why: found while doing H3. The store moves every date forward when the app is opened on a
     later day (`shift()`), so no demo message ever gets older than a few days, and "Keep
     conversations for" (12 months or more) never removes any. Meanwhile demo patients add a
@@ -667,6 +691,8 @@ only have blocked tasks left.
     chats alone. The clean-up should run where H3's runs (on load and daily).
   - Done when: a tab left open for a simulated week of demo arrivals stays under a fixed size,
     and the seeded chats are unchanged.
+  - Dropped: 2026-12-13 · demo-only; it comes from `shift()`, which the real server doesn't
+    have. If the demo's storage fills, H2's warning and Reset cover it.
 
 ### Phase 2: Tests and CI
 
@@ -762,9 +788,9 @@ Nothing in this phase starts before its decisions are taken. The demo keeps work
 (B10).
 
 **The goal (2026-12-13).** The owner is building a real application for clinics in India and
-the US; the demo is the reference for screens and rules. Order agreed the same day: first
-the small phase 1 fixes (bugs that carry over first: H12, H11, H13, H14, H15; then H16,
-H17, H18, H9), then this phase, starting with B1 (D5–D9 are decided).
+the US; the demo is the reference for screens and rules. Order agreed the same day: first the small phase 1 fixes (done: H11–H16; H10
+closed; H17 and H18 dropped; H9 moved after B2), then this phase, starting with B1 (D5–D9
+are decided).
 
 - [ ] **B1** Backend decision record and API contract · S
   - Do: `docs/adr-001-backend.md` covering the stack, entities and tables (every one scoped
@@ -951,18 +977,33 @@ The owner decides these; tasks that need one wait until it is marked `[x]` with 
 
 Newest first. One line per task or session: date, task, what changed, files, commit.
 
+- 2026-12-13 · Plan · Trimmed with the owner: H10 closed (PERF-04 passes, its known mark
+  removed), H17 and H18 dropped, H9 waits for B2. Next: B1. Files: `clinicDev.md`.
+
+- 2026-12-13 · H16 · The 8 /clinicqa tests that failed on closed days now pass on a Sunday.
+  Test files only, all local (not committed): `.claude/skills/clinicqa/suites/rules.js`,
+  `ops.js`, `schedule.js`.
+
+- 2026-12-13 · H15 · Chart axis labels stay inside the chart: the last one ends at its
+  point or column edge (Today's Visits chart and Reports' Visits per week). Files:
+  `src/ui/charts.js`.
+
+- 2026-12-13 · H14 · Today's Reminders card: Send and the note sit in a pinned footer, the
+  numbers stay in one row on mid-width cards, and the progress bar shows again. Files:
+  `src/pages/today.js`, `src/styles/components.css`, `src/styles/pages.css`.
+
 - 2026-12-13 · H13 · To rebook and the planner book the free time they show: the form keeps
   an off-grid suggested time, and a click after a visit that ends mid-slot starts at its end.
   `known: 'H13'` removed from SCH-13 and SCH-19. Files: `src/ui/forms.js`,
-  `src/pages/schedule.js`, `src/core/select.js`.
+  `src/pages/schedule.js`, `src/core/select.js`. Commit `e7214fa`.
 
 - 2026-12-13 · H11 · Another tab's changes (and Reset or Restore) always show without a
   reload: the lookup cache also checks the state object. `known: 'H11'` removed from PER-05.
-  Files: `src/core/select.js`.
+  Files: `src/core/select.js`. Commit `e7214fa`.
 
 - 2026-12-13 · H12 · Fields the app changes (consent undo, new verify token, copied hours)
   now show the new value after a redraw; typed, unsaved text is still kept. `known: 'H12'`
-  removed from PAT-15 and SET-23. Files: `src/core/dom.js`.
+  removed from PAT-15 and SET-23. Files: `src/core/dom.js`. Commit `d679377`.
 
 - 2026-12-13 · Decisions · The owner is building a real application, not polishing the demo.
   D5 (Node, Fastify, PostgreSQL on AWS, US and Mumbai deployments), D6 (India and US, split by
@@ -975,13 +1016,13 @@ Newest first. One line per task or session: date, task, what changed, files, com
   and reduced-motion checks. Rule 13 extended; H18 added for the other accents. `known: 'H8'`
   removed from A11Y-03, A11Y-10, A11Y-11 and TOD-16. Files: `src/styles/base.css`,
   `src/styles/components.css`, `src/styles/pages.css`, `src/pages/today.js`,
-  `src/pages/schedule.js`, `src/ui/shell.js`, `src/core/ops.js`.
+  `src/pages/schedule.js`, `src/ui/shell.js`, `src/core/ops.js`. Commit `e7214fa`.
 
 - 2026-12-13 · H7 · Settings › WhatsApp: "Send test message" (a toast) became "Check setup",
   seven real checks with a Fix for each. /clinicqa SET-06 updated. Also fixed the empty
   `aria-checked` (H6 user menu) and `aria-expanded` (Check setup) with `String(…)`, and noted
   that in rule 1. SCH-09 failed once in the full run and passed alone (timing). Files:
-  `src/pages/settings.js`, `src/styles/pages.css`, `src/ui/shell.js`.
+  `src/pages/settings.js`, `src/styles/pages.css`, `src/ui/shell.js`. Commit `e7214fa`.
 
 - 2026-12-13 · H6 · Members see Settings read-only (Appearance open) with a note naming the
   admins; "Demo: switch user" in the sidebar user menu; rule 15 in section 5. /clinicqa
@@ -989,7 +1030,7 @@ Newest first. One line per task or session: date, task, what changed, files, com
   longer reach the last-admin guard). CMP-16 failed once in the full run and passed alone
   (timing). Files:
   `src/core/select.js`, `src/core/ops.js`, `src/ui/shell.js`, `src/pages/settings.js`,
-  `src/styles/pages.css`, `src/styles/layout.css`.
+  `src/styles/pages.css`, `src/styles/layout.css`. Commit `e7214fa`.
 
 - 2026-12-13 · H5 · Patients list shows cards on phones (below 640 px) with selection, the
   bulk bar, row menu and empty state working; wider screens unchanged. Files:
@@ -997,14 +1038,14 @@ Newest first. One line per task or session: date, task, what changed, files, com
 - 2026-12-13 · H3 · "Keep conversations for" now deletes older messages on load and daily,
   logs it to team activity and shows the last clean-up under the setting. Found H17 (demo
   dates never age, so demo chats still grow). Files: `src/core/ops.js`, `src/main.js`,
-  `src/data/seed.js`, `src/pages/settings.js`.
+  `src/data/seed.js`, `src/pages/settings.js`. Commit `e7214fa`.
 
 - 2026-12-13 · H2 · A full browser storage now shows one lasting warning, linked to
   Settings › Data, until a save works again. Checked with `setItem` stubbed to throw (shown
   on load, once only, survives other toasts, clears and returns). QA: 8 failures that need a
   working day, the same without this change (H16); PERF-04 passed once (H10 stays open).
   Files: `src/core/store.js`, `src/ui/toast.js`, `src/main.js`,
-  `src/styles/components.css`.
+  `src/styles/components.css`. Commit `e7214fa`.
 
 - 2026-12-11 · H1 · Dialogs and drawers close when the page changes: `closeOverlays()` in
   the overlay module, called by the router; an open confirm answers "cancel"; focus moves to
