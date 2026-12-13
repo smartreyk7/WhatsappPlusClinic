@@ -108,6 +108,7 @@
 .ticket.is-noshow .ticket__name { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--red) 50%, transparent); }
 
 .remind { display: flex; flex-direction: column; gap: 14px; }
+.remind > * { flex: none; } /* the progress bar must not be squeezed to nothing */
 .remind__nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .remind__nums div { padding: 12px 14px; border-radius: var(--r); background: var(--surface-2); border: 1px solid var(--line-soft); }
 .remind__nums b { display: block; font: 600 26px/1.1 var(--display); letter-spacing: -0.03em; }
@@ -275,8 +276,14 @@
   .recall { padding: 9px 12px; gap: 8px; }
 }
 @container (max-width: 560px) {
-  .remind__nums { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .remind { gap: 10px; padding-block: 14px; }
+  .remind__nums { gap: 8px; }
+  .remind__nums div { padding: 9px 10px; }
+  .remind__nums b { font-size: 22px; }
   .trend__legend { margin-left: 0; }
+}
+@container (max-width: 400px) {
+  .remind__nums { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
   /* Phones: the lanes become a swipeable strip, one lane and a peek of the next. */

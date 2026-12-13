@@ -373,17 +373,17 @@ export default {
             .map(([k, c]) => html`<span><i style="background:${c}"></i>${REMINDER_STATE[k].label} ${st[k]}</span>`)}${
             pending.length ? html`<span><i style="background:var(--surface-3)"></i>Not sent ${pending.length}</span>` : ''
           }</div>
-          <div class="remind__foot">
-            <button type="button" class="btn btn--wa" data-action="today-send" ${pending.length ? '' : 'disabled'}>${icon('send', 16)} ${
-              pending.length ? `Send ${plural(pending.length, 'reminder')}` : 'All reminders sent'
-            }</button>
-            ${offWa.length
-              ? html`<span class="muted small">${plural(offWa.length, 'patient')} not on WhatsApp, call them: ${offWa
-                  .slice(0, 3)
-                  .map((a) => fullName(patient(a.patientId)))
-                  .join(', ')}${offWa.length > 3 ? '…' : ''}</span>`
-              : ''}
-          </div>
+        </div>
+        <div class="card__foot remind__foot">
+          <button type="button" class="btn btn--wa" data-action="today-send" ${pending.length ? '' : 'disabled'}>${icon('send', 16)} ${
+            pending.length ? `Send ${plural(pending.length, 'reminder')}` : 'All reminders sent'
+          }</button>
+          ${offWa.length
+            ? html`<span class="muted small">${plural(offWa.length, 'patient')} not on WhatsApp, call them: ${offWa
+                .slice(0, 3)
+                .map((a) => fullName(patient(a.patientId)))
+                .join(', ')}${offWa.length > 3 ? '…' : ''}</span>`
+            : ''}
         </div>`,
       );
     }

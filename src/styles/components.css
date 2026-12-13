@@ -121,7 +121,7 @@
 .tiles.is-grid > .tile { padding-bottom: 18px; }
 .tiles.is-grid > .tile > :first-child { height: 100%; }
 .tiles.is-grid > .tile > .card { display: flex; flex-direction: column; overflow: hidden; }
-.tiles.is-grid > .tile > .card > .card__head { flex: none; }
+.tiles.is-grid > .tile > .card > :is(.card__head, .card__foot) { flex: none; }
 .tiles.is-grid .tile__stat > .stat { height: 100%; overflow: hidden; }
 .tiles.is-grid .tile-fill { flex: 1 1 0; min-height: 0; overflow: auto; scrollbar-width: thin; }
 /* Measuring what a card needs, for "fit to content". */
