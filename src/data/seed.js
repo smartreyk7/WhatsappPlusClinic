@@ -60,6 +60,7 @@ export function upgrade(s) {
   for (const k of ['enabled', 'sendAt', 'templateId', 'askConfirm']) if (r[k] == null) r[k] = REMINDER_DEFAULTS[k];
   r.nudge ||= structuredClone(REMINDER_DEFAULTS.nudge);
   if (s.whatsapp && s.whatsapp.simulate == null) s.whatsapp.simulate = true;
+  if (s.privacy && s.privacy.lastCleanup === undefined) s.privacy.lastCleanup = null;
   if (!r.missed) {
     // First upgrade only: the missed-visit message arrives with its template. Deleting the
     // template later is the clinic's choice, so it is not put back on the next load.
@@ -621,7 +622,7 @@ export function seed() {
     reminders: structuredClone(REMINDER_DEFAULTS),
     autoReplies,
     savedReplies,
-    privacy: { requireOptIn: true, hideClinical: false, retentionMonths: 24, optOutWords: 'STOP, UNSUBSCRIBE' },
+    privacy: { requireOptIn: true, hideClinical: false, retentionMonths: 24, optOutWords: 'STOP, UNSUBSCRIBE', lastCleanup: null },
     team,
     clinicians,
     patients,

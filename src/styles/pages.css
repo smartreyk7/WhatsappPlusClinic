@@ -170,7 +170,7 @@
 .ctl { --who: 184px; position: relative; min-width: 760px; }
 .ctl__axis { display: grid; grid-template-columns: var(--who) 1fr; height: 22px; }
 .ctl__scale { position: relative; }
-.ctl__scale span { position: absolute; top: 2px; transform: translateX(-50%); font-size: 11px; font-weight: 650; color: var(--faint); font-variant-numeric: tabular-nums; }
+.ctl__scale span { position: absolute; top: 2px; transform: translateX(-50%); font-size: 11px; font-weight: 650; color: var(--muted); font-variant-numeric: tabular-nums; }
 .ctl__scale span:first-child { transform: none; }
 .ctl__scale span:last-child { transform: translateX(-100%); }
 .ctl__body { position: relative; }
@@ -192,7 +192,7 @@
 .ctl__lunch {
   position: absolute; top: 0; bottom: 0; display: grid; place-items: center; overflow: hidden; border-radius: 7px; cursor: default;
   background: repeating-linear-gradient(135deg, var(--surface-3) 0 5px, transparent 5px 10px);
-  color: var(--faint); font-size: 10.5px; font-weight: 700;
+  color: var(--muted); font-size: 10.5px; font-weight: 700;
 }
 .ctl__blk {
   --c: var(--sky);
@@ -219,6 +219,10 @@
 .ctl__none { padding: 16px 0; }
 
 /* Visits trend and team activity */
+/* The Visits header holds a title and three controls: they move to a second line rather than squeeze the title. */
+.trend-head { flex-wrap: wrap; row-gap: 8px; }
+.trend-head > .grow { min-width: 190px; }
+.trend-head__acts { display: flex; align-items: center; gap: 6px; }
 .trend { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; }
 .trend__head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 28px; }
 .trend__head > div:not(.legend) { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
@@ -250,7 +254,7 @@
 .act__text b { color: var(--ink); font-weight: 700; }
 .act__text a { color: var(--ink); font-weight: 650; text-decoration: none; border-bottom: 1px solid var(--line); }
 .act__text a:hover { color: var(--primary); border-color: currentColor; }
-.act__time { padding-top: 6px; font-size: 11px; font-weight: 600; color: var(--faint); white-space: nowrap; }
+.act__time { padding-top: 6px; font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; }
 .act__row.is-new .act__ico { box-shadow: 0 0 0 3px var(--now-soft); }
 .act__empty { list-style: none; }
 .act__more { display: block; width: calc(100% - 32px); margin: 0 16px 14px; height: 32px; border: 1px dashed var(--line); border-radius: 9px; background: none; color: var(--muted); font: 650 12px var(--font); cursor: pointer; }
@@ -714,6 +718,43 @@ button.side-note:hover { filter: brightness(0.98); }
 .chip--due svg { color: var(--amber); }
 .chip--due.is-active svg { color: inherit; }
 .cell-patient__sub { font-size: 12px; color: var(--muted); font-weight: 600; }
+/* Phones: each row becomes a card (name, phone, actions; next visit and consent; tags). Age, clinician and last visit are on the record. */
+@media (max-width: 639px) {
+  .pt-table,
+  .pt-table tbody { display: block; }
+  .pt-table thead tr { display: flex; align-items: center; }
+  .pt-table thead th { display: none; }
+  .pt-table thead th.w-check,
+  .pt-table thead th:nth-child(2) { display: block; border-bottom: 0; }
+  .pt-table tbody tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'check who acts' 'check next wa' 'check tags tags';
+    align-items: center;
+    gap: 8px 10px;
+    padding: 12px 14px;
+    border-top: 1px solid var(--line-soft);
+  }
+  .pt-table tbody td { padding: 0; border: 0; background: none; }
+  .pt-table tbody tr.is-selected { background: color-mix(in srgb, var(--primary) 6%, var(--surface)); }
+  .pt-table tbody tr:hover td,
+  .pt-table tr.is-selected td { background: none; }
+  .pt-table td.w-check { grid-area: check; align-self: start; padding-top: 10px; }
+  .pt-table .pt-c-who { grid-area: who; }
+  .pt-table .w-actions { grid-area: acts; }
+  .pt-table .pt-c-next { grid-area: next; }
+  .pt-table .pt-c-wa { grid-area: wa; justify-self: end; }
+  .pt-table .pt-c-tags { grid-area: tags; }
+  .pt-table .pt-c-tags:has(.faint),
+  .pt-table .pt-c-age,
+  .pt-table .pt-c-clin,
+  .pt-table .pt-c-last { display: none; }
+  .pt-table td[colspan] { display: block; }
+  .pt-table tbody tr:has(td[colspan]) { display: block; }
+  .pt-table .cell-patient { min-width: 0; }
+  .pt-table .cell-patient .col { min-width: 0; }
+  .pt-table .cell-patient__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 
 /* ---------- Patient profile ---------- */
 .profile { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 18px; align-items: start; }
@@ -898,7 +939,7 @@ button.side-note:hover { filter: brightness(0.98); }
   place-items: center;
   overflow: hidden;
   background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--surface-3) 85%, transparent) 0 5px, transparent 5px 10px);
-  color: var(--faint);
+  color: var(--muted);
   font-size: 11px;
   font-weight: 650;
 }
@@ -1177,7 +1218,7 @@ button.side-note:hover { filter: brightness(0.98); }
 .tpl-sec__title { font: 650 17px/1.25 var(--display); letter-spacing: -0.015em; }
 .tpl-sec__lead { margin: -8px 0 0; color: var(--muted); font-size: 13px; }
 .tpl-sec .field__label { display: flex; align-items: baseline; gap: 6px; }
-.te-count { margin-left: auto; color: var(--faint); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.te-count { margin-left: auto; color: var(--muted); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .te-count.is-near { color: var(--amber); }
 .te-body { min-height: 150px; font-size: 14px; }
 .te-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
@@ -1458,6 +1499,9 @@ button.side-note:hover { filter: brightness(0.98); }
 .subnav__foot.is-saved { color: var(--wa); }
 
 .set-sec { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+/* Wraps a section so a Member's view can be disabled in one place; adds no box of its own. */
+.set-fieldset { display: contents; }
+.set-fieldset:disabled :is(input, select, textarea, button, .switch) { opacity: 0.55; cursor: not-allowed; }
 .set-head__title { font: 600 25px/1.2 var(--display); letter-spacing: -0.03em; }
 .set-head__sub { margin-top: 2px; color: var(--muted); font-weight: 600; }
 .set-split { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; align-items: start; }
@@ -1480,6 +1524,9 @@ button.side-note:hover { filter: brightness(0.98); }
 .setting--stack .field__error { flex-basis: 100%; text-align: right; }
 .field__hint.is-warn { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--red); }
 
+/* Settings › WhatsApp › Check setup */
+.setup-check { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
+.setup-check .checklist li { align-items: center; }
 .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .fact { min-width: 0; padding: 12px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--surface-2); }
 .fact__label { font-size: 11.5px; color: var(--muted); font-weight: 600; }
@@ -1593,6 +1640,7 @@ button.side-note:hover { filter: brightness(0.98); }
 .rem__head { display: flex; align-items: flex-start; gap: 12px; }
 .rem__num { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%; font: 700 11px var(--font); }
 .rem__num.is-first { background: var(--wa); color: #fff; }
+[data-theme='dark'] .rem__num.is-first { color: #06150c; }
 .rem__num.is-nudge { border: 2px solid var(--wa); color: var(--wa); }
 .rem__row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding-left: 34px; }
 .rem__row .seg { flex-wrap: wrap; }

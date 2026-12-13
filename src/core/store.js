@@ -9,6 +9,7 @@ const TS_KEYS = new Set(['at', 'start', 'scheduledAt', 'sentAt', 'createdAt', 'a
 
 let state = null;
 let saveTimer = 0;
+let saveFailed = false;
 const subs = new Set();
 
 export function initStore() {
@@ -99,11 +100,16 @@ export function replaceAll(data) {
 
 function save() {
   saveTimer = 0;
+  let ok = true;
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
   } catch {
-    /* storage full or blocked: keep working in memory */
+    ok = false; // storage full or blocked: keep working in memory, and say so
   }
+  // Announce only a change, so the warning shows once and clears on the next good save.
+  if (saveFailed === !ok) return;
+  saveFailed = !ok;
+  window.dispatchEvent(new CustomEvent('wpp:save', { detail: { ok } }));
 }
 
 function load() {

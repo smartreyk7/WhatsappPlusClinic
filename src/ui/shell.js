@@ -4,12 +4,14 @@ import { icon, logo } from '../core/icons.js';
 import { db, update, subscribe } from '../core/store.js';
 import { now } from '../core/clock.js';
 import { time, rel } from '../core/format.js';
-import { unreadTotal, me, hoursFor, apptsOn } from '../core/select.js';
+import { unreadTotal, me, staff, patient, hoursFor, apptsOn } from '../core/select.js';
+import { switchUser } from '../core/ops.js';
 import { toggleTheme, isDark } from '../core/prefs.js';
 import { avatar } from '../core/ui.js';
 import { BRAND } from '../config.js';
 import { openPopover } from './overlay.js';
 import { openPalette } from './palette.js';
+import { toast } from './toast.js';
 import { newAppointment, newPatient, newMessage, newBroadcast, newTemplate } from './forms.js';
 
 const NAV = [
@@ -44,7 +46,7 @@ export function renderShell(root) {
         </nav>
         <div class="side-foot">
           <a class="wa-status" href="#/settings/whatsapp" data-slot="wa"></a>
-          <div class="me" data-slot="me"></div>
+          <button type="button" class="me" data-slot="me" data-action="me-menu" aria-haspopup="menu"></button>
         </div>
       </aside>
       <div class="scrim" data-action="nav-close"></div>
@@ -75,6 +77,7 @@ export function renderShell(root) {
             <div class="page-head__actions" data-slot="actions"></div>
           </header>
           <div class="content" data-slot="outlet"></div>
+          <div class="sr-only" aria-live="polite" data-slot="announce"></div>
         </main>
       </div>
     </div>`);
@@ -94,6 +97,7 @@ export function renderShell(root) {
     clinic: slot('clinic'),
     wa: slot('wa'),
     me: slot('me'),
+    announce: slot('announce'),
     clock: slot('clock'),
     theme: slot('theme'),
     bell: slot('bell'),
@@ -108,6 +112,7 @@ export function renderShell(root) {
   on({
     'open-palette': () => openPalette(),
     'new-menu': (el) => openNewMenu(el),
+    'me-menu': (el) => openMeMenu(el),
     'theme-toggle': () => toggleTheme(),
     'open-notifs': (el) => openNotifications(el),
     'nav-open': () => els.shell.classList.add('is-nav-open'),
@@ -125,6 +130,11 @@ export function renderShell(root) {
   window.addEventListener('resize', () => placeIndicator(els.root.querySelector('.nav__item.is-active')), { passive: true });
   window.addEventListener('wpp:prefs', paintTheme);
   subscribe(paint);
+  // Screen readers hear each new patient message (sent by receiveMessage in ops.js).
+  window.addEventListener('wpp:inbound', (e) => {
+    const p = patient(e.detail.patientId);
+    els.announce.textContent = `New WhatsApp message from ${p.first} ${p.last}. ${unreadTotal()} unread.`;
+  });
   paint();
   paintTheme();
   tick();
@@ -275,6 +285,33 @@ function openNewMenu(anchor) {
           'nm-message': () => newMessage(),
           'nm-broadcast': () => newBroadcast(),
           'nm-template': () => newTemplate(),
+        },
+      },
+    },
+  );
+}
+
+// Demo only: there is no sign-in yet (B4), so staff can be switched here to see what each may do.
+function openMeMenu(anchor) {
+  const cur = me();
+  openPopover(
+    anchor,
+    html`<div class="menu" role="menu">
+      <div class="menu__title">Demo: switch user</div>
+      ${staff().map(
+        (u) =>
+          html`<button type="button" class="menu__item" role="menuitemradio" aria-checked="${String(u.id === cur.id)}" data-action="me-switch" data-id="${u.id}">${avatar(u.name, 'sm', u.id)}<span class="grow">${u.name}<span class="me__role"> · ${u.access}</span></span>${u.id === cur.id ? icon('check', 15) : ''}</button>`,
+      )}
+    </div>`,
+    {
+      width: 260,
+      handlers: {
+        click: {
+          'me-switch': (el) => {
+            if (el.dataset.id === cur.id) return;
+            switchUser(el.dataset.id);
+            toast(`You're now ${me().name} (${me().access})`);
+          },
         },
       },
     },

@@ -32,6 +32,7 @@ import { setHeader } from '../ui/shell.js';
 import { tiles } from '../ui/tiles.js';
 import { toast } from '../ui/toast.js';
 import { newAppointment, sendTemplateModal, apptDrawer } from '../ui/forms.js';
+import { openModal } from '../ui/overlay.js';
 
 let moved = null;
 // Visits trend range in days, and the team activity filters. Kept across visits to the page.
@@ -118,6 +119,19 @@ export default {
       'trend-range': (el) => {
         range = Number(el.dataset.v);
         trend(true);
+      },
+      // Every chart has a table view (design rule): the same numbers, day by day.
+      'trend-details': () => {
+        if (!trendData) return;
+        const { days, seen, miss, word } = trendData;
+        openModal({
+          title: 'Visits',
+          sub: `Patients seen and no-shows per day, last ${word}`,
+          body: html`<div class="table-wrap"><table class="table">
+            <thead><tr><th>Day</th><th class="num">Seen</th><th class="num">No-shows</th></tr></thead>
+            <tbody>${days.map((d, i) => html`<tr><td>${date(d)}</td><td class="num">${num(seen[i])}</td><td class="num">${num(miss[i])}</td></tr>`)}</tbody>
+          </table></div>`,
+        });
       },
       'act-mine': (el) => {
         actMine = el.dataset.v === 'mine';
@@ -595,14 +609,15 @@ export default {
       const word = range === 14 ? '2 weeks' : '30 days';
       setHTML(
         R('trend'),
-        html`<header class="card__head">
+        html`<header class="card__head trend-head">
           <span class="card__icon">${icon('chart', 16)}</span>
           <div class="grow"><h2 class="card__title">Visits</h2><p class="card__sub">Patients seen and no-shows, last ${word}</p></div>
-          <div class="seg seg--sm" role="group" aria-label="Range">${[
+          <div class="trend-head__acts"><div class="seg seg--sm" role="group" aria-label="Range">${[
             [14, '2W'],
             [30, '30D'],
-          ].map(([v, l]) => html`<button type="button" class="seg__btn ${range === v ? 'is-active' : ''}" data-action="trend-range" data-v="${v}" aria-pressed="${range === v}">${l}</button>`)}</div>
-          <a class="btn btn--sm btn--ghost" href="#/reports" title="Reports"><span class="btn__label">Reports</span>${icon('chevR', 14)}</a>
+          ].map(([v, l]) => html`<button type="button" class="seg__btn ${range === v ? 'is-active' : ''}" data-action="trend-range" data-v="${v}" aria-pressed="${String(range === v)}">${l}</button>`)}</div>
+          ${days.length ? html`<button type="button" class="btn btn--sm btn--ghost" data-action="trend-details" aria-label="Visits: open the details">Details</button>` : ''}
+          <a class="btn btn--sm btn--ghost" href="#/reports" title="Reports"><span class="btn__label">Reports</span>${icon('chevR', 14)}</a></div>
         </header>
         <div class="card__body trend tile-fill">
           <div class="trend__head">
@@ -696,7 +711,7 @@ export default {
           <div class="seg seg--sm" role="group" aria-label="Whose activity">${[
             ['all', 'All'],
             ['mine', 'Mine'],
-          ].map(([v, l]) => html`<button type="button" class="seg__btn ${(v === 'mine') === actMine ? 'is-active' : ''}" data-action="act-mine" data-v="${v}" aria-pressed="${(v === 'mine') === actMine}">${l}</button>`)}</div>
+          ].map(([v, l]) => html`<button type="button" class="seg__btn ${(v === 'mine') === actMine ? 'is-active' : ''}" data-action="act-mine" data-v="${v}" aria-pressed="${String((v === 'mine') === actMine)}">${l}</button>`)}</div>
         </header>
         <ol class="act tile-fill">${
           list.length

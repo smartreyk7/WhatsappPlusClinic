@@ -2,7 +2,7 @@
 import { db, update } from './store.js';
 import { now } from './clock.js';
 import { patient, clinician, conversationFor, nextVisit, apptsOn, audience, OPEN_STATUSES, autoRepliesFor, isOptOut } from './select.js';
-import { longDay, shortDay, time, slug, MIN } from './format.js';
+import { longDay, shortDay, time, slug, plural, MIN } from './format.js';
 import { logActivity, dropActivity } from './activity.js';
 
 const pname = (s, pid) => {
@@ -110,6 +110,7 @@ export function receiveMessage(pid, text, { label = null } = {}) {
     st.notifications.unshift({ id: uid('n'), at: t, text: `${pt.first} ${pt.last}: ${text.length > 70 ? `${text.slice(0, 67)}…` : text}`, href: `#/inbox/${c.id}`, read: false, ico: 'wa', tone: 'green' });
     if (st.notifications.length > 60) st.notifications.length = 60;
   });
+  window.dispatchEvent(new CustomEvent('wpp:inbound', { detail: { patientId: pid } })); // the shell announces it to screen readers
   // Automatic replies follow the same consent rule as a person replying.
   const allowed = p.consent === 'opted_in' || (p.consent === 'pending' && !s.privacy.requireOptIn);
   if (!optOut && allowed) {
@@ -389,6 +390,7 @@ function flushReminders() {
   const items = [...remQueue.entries()];
   remQueue.clear();
   const tpl = templateById(db().reminders.templateId) || templateByName('appointment_reminder');
+  const asked = [];
   update((s) => {
     for (const [id, state] of items) {
       const a = find(s.appointments, id);
@@ -407,9 +409,11 @@ function flushReminders() {
       c.unread += 1;
       c.status = 'open';
       if (!c.labels.includes('reschedule')) c.labels.push('reschedule');
+      asked.push(a.patientId);
       s.notifications.unshift({ id: uid('n'), at: t, text: `${p.first} ${p.last} asked to reschedule ${shortDay(a.start)} at ${time(a.start)}`, href: `#/inbox/${c.id}`, read: false, ico: 'calendar', tone: 'violet' });
     }
   });
+  asked.forEach((pid) => window.dispatchEvent(new CustomEvent('wpp:inbound', { detail: { patientId: pid } })));
 }
 
 // Simulated outcome of one reminder: what the patient ends up doing with it.
@@ -704,4 +708,37 @@ export function addPatientNote(pid, text) {
     p.notes.push({ id: uid('pn'), at: now(), authorId: s.meta.userId, text });
     logActivity(s, { ico: 'note', text: "added a note to {p}'s record", p: `${p.first} ${p.last}`, href: `#/patients/${p.id}` });
   });
+}
+
+// ---- Retention: Settings › Privacy › Keep conversations for ----
+/** Remove messages (and notes) older than `months`. Returns how many went. */
+export function purgeOldMessages(s, months) {
+  const cut = new Date(now());
+  cut.setMonth(cut.getMonth() - months);
+  let removed = 0;
+  s.conversations = s.conversations.filter((c) => {
+    const kept = c.messages.filter((m) => m.at >= +cut);
+    const gone = c.messages.length - kept.length;
+    removed += gone;
+    c.messages = kept;
+    if (!kept.length) c.unread = 0; // a hidden empty chat must not count as unread
+    // A resolved chat emptied here goes; an open one keeps its labels and assignee, and the inbox hides it until the patient writes.
+    return !(gone && !kept.length && c.status === 'resolved');
+  });
+  return removed;
+}
+
+/** Apply the retention setting and record the clean-up. Runs on load and once a day. */
+export function applyRetention() {
+  update((s) => {
+    const months = s.privacy.retentionMonths;
+    const removed = purgeOldMessages(s, months);
+    s.privacy.lastCleanup = { at: now(), removed, months };
+    if (removed) logActivity(s, { ico: 'trash', text: `removed ${plural(removed, 'message')} older than ${months} months`, by: null });
+  });
+}
+
+/** Demo only: act as another staff member (Settings follow their access). */
+export function switchUser(id) {
+  update((s) => (s.meta.userId = id));
 }

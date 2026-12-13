@@ -1,14 +1,30 @@
 import { applyPrefs } from './core/prefs.js';
 import { initClock, now } from './core/clock.js';
 import { initStore, db } from './core/store.js';
-import { sendBroadcast, resumeDelivery } from './core/ops.js';
+import { sendBroadcast, resumeDelivery, applyRetention } from './core/ops.js';
+import { startOfDay } from './core/format.js';
 import { renderShell } from './ui/shell.js';
 import { startSim } from './core/sim.js';
 import { startRouter } from './core/router.js';
+import { toast } from './ui/toast.js';
 
 applyPrefs();
 initClock();
+
+// A failed save would otherwise lose work on reload without a word. Listen before the store's first save.
+let hideStorageWarning = null;
+window.addEventListener('wpp:save', (e) => {
+  hideStorageWarning?.();
+  hideStorageWarning = e.detail.ok
+    ? null
+    : toast("Changes aren't being saved: this browser's storage is full. Download a backup in Settings › Data, then reset the demo data.", {
+        tone: 'warn',
+        timeout: 0,
+        link: { label: 'Open Settings › Data', href: '#/settings/data' },
+      });
+});
 initStore();
+applyRetention(); // Settings › Privacy › Keep conversations for; again each day in runScheduler
 startRouter(renderShell(document.getElementById('app')));
 
 // Scheduled broadcasts go out once their time arrives. Only one open tab runs the
@@ -20,6 +36,7 @@ navigator.locks?.request('wpp:scheduler', () => {
 });
 function runScheduler() {
   if (!leader) return;
+  if ((db().privacy.lastCleanup?.at ?? 0) < startOfDay(now())) applyRetention();
   for (const b of db().broadcasts) {
     // sendBroadcast does nothing while WhatsApp is disconnected; the broadcast stays scheduled.
     if (b.status === 'scheduled' && b.scheduledAt <= now()) sendBroadcast(b.id);

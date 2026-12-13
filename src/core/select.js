@@ -8,7 +8,9 @@ let cache = { rev: -1 };
 
 export function idx() {
   const s = db();
-  if (cache.rev === s.rev) return cache;
+  // Same object and same rev: unchanged. Another tab, Reset or Restore swap the object, and
+  // its rev can match ours.
+  if (cache.state === s && cache.rev === s.rev) return cache;
   const byPatient = new Map();
   const byDay = new Map();
   for (const a of s.appointments) {
@@ -22,6 +24,7 @@ export function idx() {
   byPatient.forEach((l) => l.sort(byStart));
   byDay.forEach((l) => l.sort(byStart));
   cache = {
+    state: s,
     rev: s.rev,
     patients: new Map(s.patients.map((p) => [p.id, p])),
     clinicians: new Map(s.clinicians.map((c) => [c.id, c])),
@@ -43,11 +46,13 @@ export const apptsFor = (pid) => idx().byPatient.get(pid) || [];
 export const apptsOn = (t) => idx().byDay.get(dayKey(t)) || [];
 export const fullName = (p) => (p ? `${p.first} ${p.last}` : 'Unknown patient');
 export const me = () => member(db().meta.userId);
+/** What the signed-in person may do: only Admins change settings and the team; everyone uses the rest. */
+export const can = (action) => (action === 'settings' ? me()?.access === 'Admin' : true);
 export const staff = () => db().team.filter((u) => u.access !== 'Clinician' && u.status === 'active');
 export const authorName = (id) => (id ? member(id)?.name || 'Team' : 'Automation');
 
 export const OPEN_STATUSES = new Set(['booked', 'confirmed', 'arrived', 'in_consult']);
-const endOf = (a) => a.start + a.dur * MIN;
+export const endOf = (a) => a.start + a.dur * MIN;
 
 export function lastVisit(pid, t = now()) {
   const list = apptsFor(pid);

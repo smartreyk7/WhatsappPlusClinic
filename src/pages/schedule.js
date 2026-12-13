@@ -9,7 +9,7 @@ import { db } from '../core/store.js';
 import { now } from '../core/clock.js';
 import { reduced } from '../core/anim.js';
 import { time, date, longDay, shortDay, weekday, weekdayLong, dayKey, fromDayKey, atTime, startOfDay, addDays, sameDay, daysBetween, minutesOfDay, pct, plural, initials, MIN } from '../core/format.js';
-import { apptsOn, patient, clinician, fullName, hoursFor, capacityMins, isOpen, nextWorkingDay, toRebook, nextOpenSlot } from '../core/select.js';
+import { apptsOn, endOf, patient, clinician, fullName, hoursFor, capacityMins, isOpen, nextWorkingDay, toRebook, nextOpenSlot } from '../core/select.js';
 import { pendingReminders, sendReminders, sendBlock, saveAppointment, conflicts, ensureConversation } from '../core/ops.js';
 import { avatar, empty, stat } from '../core/ui.js';
 import { STATUS, TYPE_COLOR, TYPE_MINS, REMINDER_STATE } from '../data/defs.js';
@@ -137,7 +137,7 @@ export default {
             </div>
             <span class="plan__pick">
               <button type="button" class="btn btn--sm btn--icon" data-action="sch-pick" aria-label="Go to a date">${icon('calendar', 16)}</button>
-              <input type="date" class="plan__date" data-change="sch-date" tabindex="-1" aria-hidden="true" />
+              <input type="date" class="plan__date" data-change="sch-date" tabindex="-1" aria-hidden="true" aria-label="Go to a date" />
             </span>
             <button type="button" class="btn btn--sm btn--icon" data-action="sch-export" aria-label="Download what is shown as a spreadsheet" title="Download as CSV">${icon('download', 16)}</button>
             <div class="seg seg--sm" role="group" aria-label="View">
@@ -536,7 +536,10 @@ export default {
       const h = hoursFor(d, clin);
       const slot = (db().clinic.slotMins || 15) * MIN;
       const raw = atTime(d, Math.floor(m / 60), Math.floor(m % 60));
-      const start = h && raw >= h.open ? h.open + Math.floor((raw - h.open) / slot) * slot : raw;
+      const cell = h && raw >= h.open ? h.open + Math.floor((raw - h.open) / slot) * slot : raw;
+      // A visit can end inside the slot: start where it ends, so free time you can see can be booked.
+      let start = cell;
+      for (const a of apptsOn(d)) if (a.clinicianId === clin && busy(a) && endOf(a) > cell && endOf(a) <= raw) start = Math.max(start, endOf(a));
       const at = { start, clin, d, why: '', room: 0 };
       if (!h) at.why = isOpen(d) ? `${clinician(clin)?.short || 'This clinician'} is not working on ${weekdayLong(d)}.` : 'The clinic is closed that day.';
       else if (start < h.open || start >= h.close) at.why = 'That time is outside opening hours.';

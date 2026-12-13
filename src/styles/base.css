@@ -21,7 +21,7 @@
   --line-soft: #e5ecf1;
   --ink: #0f2236;
   --ink-2: #394c60;
-  --muted: #5a6c7e;
+  --muted: #566879;
   --faint: #9aabb9;
 
   --primary: #173c66;
@@ -34,22 +34,22 @@
   --now-soft: #fdefcf;
   --now-ink: #8a5600;
 
-  --wa: #17924e;
-  --wa-strong: #127e42;
+  --wa: #137840; /* 4.5:1 with white and on --wa-soft (H8) */
+  --wa-strong: #0f6636;
   --wa-soft: #ddf2e7;
   --amber: #96570a;
   --amber-soft: #fcefd3;
-  --red: #c4372f;
+  --red: #c0362e;
   --red-soft: #fbe6e4;
   --sky: #1c64b5;
   --sky-soft: #e0ecf9;
   --violet: #6b45c4;
   --violet-soft: #ece6fa;
-  --teal: #0b7a8f;
+  --teal: #0a7386;
   --teal-soft: #d9eff3;
   --rose: #b53a70;
   --rose-soft: #fae5ee;
-  --gray: #637486;
+  --gray: #5b6b7b;
   --gray-soft: #e8eef3;
 
   --clin-1: #3f6fd1;
@@ -164,7 +164,7 @@ ol, ul { padding: 0; list-style: none; }
 ::selection { background: color-mix(in srgb, var(--teal) 25%, transparent); }
 
 .muted { color: var(--muted); }
-.faint { color: var(--faint); }
+.faint { color: var(--muted); } /* --faint is for borders, icons and placeholders; text needs 4.5:1 */
 .small { font-size: 12.5px; }
 .strong { font-weight: 700; }
 .mono { font-family: var(--mono); font-size: 0.92em; }

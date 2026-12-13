@@ -4,14 +4,14 @@ import { html, raw, esc, setHTML, onAll, keepInputs } from '../core/dom.js';
 import { icon } from '../core/icons.js';
 import { db, update, reset, exportJSON, checkBackup, replaceAll } from '../core/store.js';
 import { now } from '../core/clock.js';
-import { dayKey, num, pct, plural, parseHHMM, atTime, startOfDay, addDays, time, weekday, phoneDigits, DAY, HOUR, MIN } from '../core/format.js';
-import { me, patient, clinician, openAt, nextOpening, weeklyOpenHours, autoRepliesFor, hoursFor, isOptOut } from '../core/select.js';
+import { dayKey, dayLabel, num, pct, plural, parseHHMM, atTime, startOfDay, addDays, time, weekday, phoneDigits, DAY, HOUR, MIN } from '../core/format.js';
+import { me, can, patient, clinician, openAt, nextOpening, weeklyOpenHours, autoRepliesFor, hoursFor, isOptOut } from '../core/select.js';
 import { templateById, templateVars, uid, nudgeable, sendNudges, missedTemplate } from '../core/ops.js';
 import { pill, avatar, ticks } from '../core/ui.js';
 import { STATUS, CONSENT, TYPE_COLOR, REMINDER_STATE } from '../data/defs.js';
 import { prefs, setPrefs } from '../core/prefs.js';
 import { download, toCSV } from '../core/download.js';
-import { popIn } from '../core/anim.js';
+import { popIn, reduced } from '../core/anim.js';
 import { segBar, tip } from '../ui/charts.js';
 import { waMessage, waScreen } from '../ui/wa.js';
 import { setHeader } from '../ui/shell.js';
@@ -74,6 +74,24 @@ const DAY_TO = 22 * 60;
 // Kept across visits to the page.
 let savedAt = 0;
 let codeTab = 'send';
+let setupShown = false; // Settings › WhatsApp › Check setup was pressed; the list then stays live
+
+/** What the stored WhatsApp setup is missing: [ok, passing text, what to fix, where to fix it]. */
+function setupChecks(s) {
+  const wa = s.whatsapp;
+  const ar = s.autoReplies;
+  const rem = templateById(s.reminders.templateId);
+  const blankAuto = [ar.away, ar.greeting].some((a) => a.enabled && !a.text.trim()) || ar.rules.some((r) => r.enabled && !(r.keyword.trim() && r.reply.trim()));
+  return [
+    [wa.connected, 'A WhatsApp number is connected', 'Connect a WhatsApp number.', { action: 'set-wa-on', label: 'Connect' }],
+    [/^https:\/\/[^\s/]+\.[^\s]+$/.test(wa.webhookUrl.trim()), 'The callback URL uses https', 'Use a full callback URL that starts with https.', { sel: '#wh-url' }],
+    [wa.verifyToken.trim().length >= 8, 'The verify token has at least 8 characters', 'Make the verify token at least 8 characters long.', { sel: '#wh-token' }],
+    [wa.fields.includes('messages'), 'Patient messages are subscribed', 'Subscribe to messages, or patient replies never reach the inbox.', { sel: 'input[name="fields"][value="messages"]' }],
+    [!s.reminders.enabled || rem?.status === 'approved', 'The reminder template is approved', rem ? `The reminder template “${rem.name}” is not approved yet. Choose an approved one.` : 'Choose a reminder template.', { href: '#/settings/reminders' }],
+    [!s.reminders.missed?.enabled || !!missedTemplate(), 'The missed-visit message has an approved template', 'The missed-visit message is on, but missed_appointment is missing or not approved.', { href: '#/campaigns/templates' }],
+    [!blankAuto, 'Every auto-reply that is on has its text', 'An auto-reply that is on has no text. Fill it in or turn it off.', { href: '#/settings/auto-replies' }],
+  ];
+}
 let peopleView = 'all';
 let tryText = 'Is there parking near you?';
 let tryWhen = 'closed';
@@ -419,6 +437,20 @@ export default {
     }
 
     // ---- WhatsApp -----------------------------------------------------------------
+    function setupList() {
+      const checks = setupChecks(db());
+      const bad = checks.filter(([ok]) => !ok).length;
+      return html`<div class="setup-check" role="status">
+        <p class="strong">${bad ? `${plural(bad, 'thing')} to fix before going live` : `All ${checks.length} checks pass`}</p>
+        <ul class="checklist">${checks.map(
+          ([ok, pass, fix, go]) =>
+            html`<li class="${ok ? 'is-ok' : 'is-bad'}"><span class="checklist__ico">${icon(ok ? 'check' : 'x', 12)}</span><span class="grow">${ok ? pass : fix}</span>${
+              ok ? '' : go.href ? html`<a class="btn btn--xs" href="${go.href}">Fix</a>` : html`<button type="button" class="btn btn--xs" data-action="${go.action || 'set-check-go'}" data-sel="${go.sel || ''}">${go.label || 'Fix'}</button>`
+            }</li>`,
+        )}</ul>
+        <p class="small muted">A real test message needs the server (it comes with sending through the WhatsApp Cloud API).</p>
+      </div>`;
+    }
     function whatsappSec() {
       const wa = db().whatsapp;
       const done = wa.checklist.filter(Boolean).length;
@@ -438,8 +470,9 @@ export default {
                   <div class="fact"><div class="fact__label">Business account ID</div><div class="fact__value mono">${wa.wabaId}<button type="button" class="btn btn--xs btn--ghost btn--icon" data-action="set-copy" data-v="${wa.wabaId}" aria-label="Copy business account ID">${icon('copy', 13)}</button></div></div>
                   <div class="fact"><div class="fact__label">Phone number ID</div><div class="fact__value mono">${wa.phoneId}<button type="button" class="btn btn--xs btn--ghost btn--icon" data-action="set-copy" data-v="${wa.phoneId}" aria-label="Copy phone number ID">${icon('copy', 13)}</button></div></div>
                 </div>
-                <div class="row wrap"><button type="button" class="btn btn--wa" data-action="set-wa-test">${icon('send', 15)} Send test message</button><button type="button" class="btn btn--danger" data-action="set-wa-off">${icon('x', 15)} Disconnect</button></div>`
-              : html`<div class="row wrap"><p class="grow muted">No number connected. Patients can't reach you on WhatsApp until you connect one.</p><button type="button" class="btn btn--wa" data-action="set-wa-on">${icon('link', 15)} Connect a number</button></div>`}
+                <div class="row wrap"><button type="button" class="btn" data-action="set-wa-check" aria-expanded="${String(setupShown)}">${icon('check', 15)} Check setup</button><button type="button" class="btn btn--danger" data-action="set-wa-off">${icon('x', 15)} Disconnect</button></div>`
+              : html`<div class="row wrap"><p class="grow muted">No number connected. Patients can't reach you on WhatsApp until you connect one.</p><button type="button" class="btn btn--wa" data-action="set-wa-on">${icon('link', 15)} Connect a number</button><button type="button" class="btn" data-action="set-wa-check" aria-expanded="${String(setupShown)}">${icon('check', 15)} Check setup</button></div>`}
+            ${setupShown ? setupList() : ''}
           </div>
         </section>
         <section class="card">
@@ -804,6 +837,15 @@ export default {
     }
 
     // ---- Privacy ------------------------------------------------------------------
+    function cleanupNote(p) {
+      const lc = p.lastCleanup;
+      if (!lc) return '';
+      const text =
+        lc.months !== p.retentionMonths
+          ? 'The new setting applies at the next clean-up, the next time the app opens.'
+          : `Last clean-up: ${dayLabel(lc.at, now())} at ${time(lc.at)}. ${lc.removed ? `Removed ${plural(lc.removed, 'message')}.` : 'Nothing was old enough to remove.'}`;
+      return html`<div class="setting__desc" data-slot="cleanup">${text}</div>`;
+    }
     function privacySec() {
       const s = db();
       const p = s.privacy;
@@ -816,7 +858,7 @@ export default {
             <header class="card__head"><span class="card__icon">${icon('shield', 16)}</span><h2 class="card__title grow">WhatsApp rules</h2></header>
             <div class="setting"><div class="setting__text"><div class="setting__title">Only message patients who opted in</div><div class="setting__desc">Blocks messages to patients whose consent is pending. Meta requires opt-in for business messages.</div></div>${sw('data-change="set-priv" data-k="requireOptIn"', p.requireOptIn, 'Only message patients who opted in')}</div>
             <div class="setting"><div class="setting__text"><div class="setting__title">Hide clinical details in the inbox</div><div class="setting__desc">Allergies and conditions stay on the patient's profile, out of the chat side panel.</div></div>${sw('data-change="set-priv" data-k="hideClinical"', p.hideClinical, 'Hide clinical details in the inbox')}</div>
-            <div class="setting"><div class="setting__text"><div class="setting__title">Keep conversations for</div><div class="setting__desc">Older chats are deleted. Clinical records follow your records system's rules.</div></div><select class="select select--sm select--auto" data-change="set-retention" aria-label="Keep conversations for">${[12, 24, 36, 60].map(
+            <div class="setting"><div class="setting__text"><div class="setting__title">Keep conversations for</div><div class="setting__desc">Older chats are deleted. Clinical records follow your records system's rules.</div>${cleanupNote(p)}</div><select class="select select--sm select--auto" data-change="set-retention" aria-label="Keep conversations for">${[12, 24, 36, 60].map(
               (mo) => html`<option value="${mo}" ${selected(p.retentionMonths === mo)}>${mo} months</option>`,
             )}</select></div>
             <div class="setting setting--stack"><div class="setting__text"><label class="setting__title" for="pv-words">Opt-out keywords</label><div class="setting__desc">A patient who sends one of these is marked as opted out. Separate them with commas.</div></div><input class="input input--sm" id="pv-words" name="optOutWords" value="${p.optOutWords}" data-field="optOutWords" data-change="set-optout" /><p class="field__error" data-err="optOutWords"></p></div>
@@ -961,7 +1003,13 @@ export default {
     function renderSection() {
       pulse();
       nav();
-      setHTML(R('sec'), VIEWS[section]());
+      // Members see settings but can't change them; Appearance is per browser, so it stays open.
+      const locked = section !== 'appearance' && !can('settings');
+      const admins = db().team.filter((u) => u.access === 'Admin' && u.status === 'active').map((u) => u.name);
+      setHTML(
+        R('sec'),
+        html`${locked ? html`<div class="banner banner--sky" data-slot="locked">${icon('lock', 16)} Only admins can change these settings. Ask ${admins.join(' or ')}.</div>` : ''}<fieldset class="set-fieldset" ${locked ? 'disabled' : ''}>${VIEWS[section]()}</fieldset>`,
+      );
     }
     const copy = (v) =>
       navigator.clipboard?.writeText(v).then(
@@ -984,7 +1032,15 @@ export default {
           renderSection();
         },
         'set-code-copy': () => copy((snippets()[codeTab] || snippets().send).code),
-        'set-wa-test': () => toast(`Test message sent to ${db().whatsapp.number}`),
+        'set-wa-check': () => {
+          setupShown = true;
+          renderSection();
+        },
+        'set-check-go': (el) => {
+          const f = root.querySelector(el.dataset.sel);
+          f?.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' });
+          f?.focus({ preventScroll: true });
+        },
         'set-wa-on': () => connectWhatsApp(),
         'set-wa-off': async () => {
           if (!(await confirmDialog({ title: 'Disconnect WhatsApp?', text: 'Reminders, broadcasts and replies stop until you connect a number again.', confirm: 'Disconnect', danger: true }))) return;

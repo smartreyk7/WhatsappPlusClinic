@@ -166,7 +166,14 @@ export function newAppointment(prefill = {}) {
     const step = (db().clinic.slotMins || 15) * MIN;
     const t = now();
     const out = [];
-    for (let st = h.open; st + dur * MIN <= h.close; st += step) {
+    const starts = [];
+    for (let st = h.open; st + dur * MIN <= h.close; st += step) starts.push(st);
+    // A suggested or existing time off the grid (To rebook, the planner, a moved visit) stays bookable.
+    if (start0 >= h.open && start0 + dur * MIN <= h.close && !starts.includes(start0)) {
+      starts.push(start0);
+      starts.sort((x, y) => x - y);
+    }
+    for (const st of starts) {
       if (h.lunch && st < h.lunch[1] && st + dur * MIN > h.lunch[0]) continue;
       out.push({ st, free: st > t && !conflicts({ clinicianId, start: st, dur, ignoreId: editId }).length });
     }

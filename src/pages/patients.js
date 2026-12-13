@@ -83,7 +83,7 @@ export default {
         </div>
         <div class="tagbar chips" data-region="tags"></div>
         <div class="bulkbar" data-region="bulk"></div>
-        <div class="table-wrap"><table class="table" data-region="table"></table></div>
+        <div class="table-wrap"><table class="table pt-table" data-region="table"></table></div>
         <footer class="table-foot" data-region="foot"></footer>
       </section>`);
     const R = (name) => root.querySelector(`[data-region="${name}"]`);
@@ -188,19 +188,19 @@ export default {
                 const nv = nextVisit(p.id, t);
                 return html`<tr class="pt-row ${selected.has(p.id) ? 'is-selected' : ''}" data-action="pt-open" data-id="${p.id}">
                   <td class="w-check"><label class="cell-check" data-action="pt-noop"><input type="checkbox" class="checkbox" data-action="pt-check" data-id="${p.id}" ${selected.has(p.id) ? 'checked' : ''} aria-label="Select ${fullName(p)}" /></label></td>
-                  <td><div class="cell-patient">${avatar(fullName(p), '', p.id)}<div class="col"><a class="cell-patient__name" href="#/patients/${p.id}">${fullName(p)}</a><span class="cell-patient__sub">${p.phone}</span></div></div></td>
-                  <td class="nowrap">${age(p.dob, t)} · ${p.sex}</td>
-                  <td><div class="row wrap tight">${p.tags.length ? tagPills(p, true) : html`<span class="faint">—</span>`}</div></td>
-                  <td class="nowrap">${clinician(p.clinicianId)?.short}</td>
-                  <td class="nowrap">${lv ? date(lv.start) : html`<span class="faint">—</span>`}</td>
-                  <td class="nowrap">${
+                  <td class="pt-c-who"><div class="cell-patient">${avatar(fullName(p), '', p.id)}<div class="col"><a class="cell-patient__name" href="#/patients/${p.id}">${fullName(p)}</a><span class="cell-patient__sub">${p.phone}</span></div></div></td>
+                  <td class="nowrap pt-c-age">${age(p.dob, t)} · ${p.sex}</td>
+                  <td class="pt-c-tags"><div class="row wrap tight">${p.tags.length ? tagPills(p, true) : html`<span class="faint">—</span>`}</div></td>
+                  <td class="nowrap pt-c-clin">${clinician(p.clinicianId)?.short}</td>
+                  <td class="nowrap pt-c-last">${lv ? date(lv.start) : html`<span class="faint">—</span>`}</td>
+                  <td class="nowrap pt-c-next">${
                     nv
                       ? html`<div class="cell-next"><div class="col"><span class="strong">${shortDay(nv.start)}</span><span class="cell-patient__sub">${time(nv.start)}</span></div>${statusPill(nv)}</div>`
                       : dueSet.has(p.id)
                         ? pill('Recall due', 'amber', { sm: true, ico: 'refresh' })
                         : html`<span class="faint">Not booked</span>`
                   }</td>
-                  <td>${consentPill(p)}</td>
+                  <td class="pt-c-wa">${consentPill(p)}</td>
                   <td class="w-actions"><div class="row-acts"><button type="button" class="btn btn--icon btn--ghost btn--sm" data-action="pt-message" data-id="${p.id}" title="Open WhatsApp chat" aria-label="Message ${p.first} on WhatsApp">${icon('wa', 17)}</button><button type="button" class="btn btn--icon btn--ghost btn--sm" data-action="pt-row-menu" data-id="${p.id}" aria-label="More for ${p.first}">${icon('more', 17)}</button></div></td>
                 </tr>`;
               })
