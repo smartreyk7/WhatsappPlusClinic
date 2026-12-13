@@ -792,7 +792,15 @@ the US; the demo is the reference for screens and rules. Order agreed the same d
 closed; H17 and H18 dropped; H9 moved after B2), then this phase, starting with B1 (D5–D9
 are decided).
 
-- [ ] **B1** Backend decision record and API contract · S
+**Local first (decided 2026-12-13).** The real application is built and run on the
+owner's computer first: a local Node server and the local PostgreSQL 16 service (already
+installed and running on port 5432). It moves to AWS with the US and India regions only
+once it is fully developed. So B2 to B9 are built and checked locally; the AWS, two-region,
+key-management, email-sending and BAA parts of ADR-001 wait for production (phase 5).
+Incoming WhatsApp messages reach the local server through a `cloudflared` tunnel
+(installed).
+
+- [x] **B1** Backend decision record and API contract · S
   - Do: `docs/adr-001-backend.md` covering the stack, entities and tables (every one scoped
     by clinic, D9), endpoints that mirror `ops.js`, auth model (D8), live updates (SSE), how
     demo mode stays, and the two regions (D5, D6): how a clinic is placed in the US or India
@@ -800,7 +808,11 @@ are decided).
     (HIPAA audit log and message wording; DPDP consent and data requests).
   - Done when: the owner has approved it.
   - Needs: D5, D9
-- [ ] **B2** Server skeleton with database and migrations · L
+  - Done: 2026-12-13 · `docs/adr-001-backend.md`, approved by the owner: local first, then
+    AWS with US and India regions; matches the demo (shared notifications, Clinician =
+    Member); every demo write has an endpoint; reports and last/next visit worked out by
+    the server.
+- [~] **B2** Server skeleton with database and migrations · L
   - Do:
     - Server, database, migrations and a health check.
     - Import a WhatsappPlus backup JSON into staging.
@@ -976,6 +988,9 @@ The owner decides these; tasks that need one wait until it is marked `[x]` with 
 ## 12. Progress log
 
 Newest first. One line per task or session: date, task, what changed, files, commit.
+
+- 2026-12-13 · B1 · Server design approved (ADR-001). Files: `docs/adr-001-backend.md`,
+  `clinicDev.md`.
 
 - 2026-12-13 · Plan · Trimmed with the owner: H10 closed (PERF-04 passes, its known mark
   removed), H17 and H18 dropped, H9 waits for B2. Next: B1. Files: `clinicDev.md`.
