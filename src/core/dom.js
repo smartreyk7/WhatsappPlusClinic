@@ -37,9 +37,21 @@ export function setHTML(el, content) {
   return el;
 }
 
+/** True when the user has changed a field from what the last render drew in it. */
+function edited(el) {
+  if (el.type === 'checkbox' || el.type === 'radio') return el.checked !== el.defaultChecked;
+  if (el.tagName === 'SELECT') {
+    const d = [...el.options].find((o) => o.defaultSelected) || el.options[0];
+    return el.value !== (d ? d.value : '');
+  }
+  return 'defaultValue' in el ? el.value !== el.defaultValue : true;
+}
+
 /**
- * Re-render while keeping what the user typed and where the caret was. Pages that hold
- * every field in their own state pass { values: false } to keep only focus and caret.
+ * Re-render while keeping what the user typed and where the caret was. Only fields the user
+ * changed keep their value; the rest show the new render, so a value the app changed itself
+ * (undo, a new token, a restore) appears. Pages that hold every field in their own state pass
+ * { values: false } to keep only focus and caret.
  */
 export function keepInputs(root, render, { values = true } = {}) {
   const sel = 'input[name], textarea[name], select[name], [data-persist]';
@@ -48,7 +60,7 @@ export function keepInputs(root, render, { values = true } = {}) {
   const saved = new Map(
     $$(sel, root).map((el) => [
       key(el),
-      { value: el.value, checked: el.checked, focus: document.activeElement === el, start: el.selectionStart, end: el.selectionEnd },
+      { edited: edited(el), value: el.value, checked: el.checked, focus: document.activeElement === el, start: el.selectionStart, end: el.selectionEnd },
     ]),
   );
   render();
@@ -56,7 +68,7 @@ export function keepInputs(root, render, { values = true } = {}) {
   for (const el of $$(sel, root)) {
     const s = saved.get(key(el));
     if (!s) continue;
-    if (values) {
+    if (values && s.edited) {
       if (el.type === 'checkbox' || el.type === 'radio') el.checked = s.checked;
       else if (el.type !== 'file') el.value = s.value;
     }
