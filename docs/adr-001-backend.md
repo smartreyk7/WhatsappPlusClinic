@@ -122,8 +122,6 @@ per-patient edit lock (`/patients/:id/lock`, B3b). B3c replaces the rest with th
 | Start-up | `GET /session`, `GET /bootstrap` | loading the browser store |
 | Patients | `POST /patients`, `PATCH /patients/:id`, `POST /patients/:id/consent`, `POST /patients/:id/tags`, `POST /patients/:id/notes`, `GET /patients/:id` (full record and history) | `savePatient`, `setConsent`, `setTag`, `addPatientNote` |
 | Visits | `POST /appointments`, `PATCH /appointments/:id`, `POST /appointments/:id/status`, `GET /appointments?from=&to=` (at most 400 days per request), `GET /appointments?patient=` | `saveAppointment`, `setApptStatus`, `conflicts`, `restoreConflict` |
-
-The server refuses a double booking (409) and a new or moved visit outside the clinic's opening hours (400, `Refused`), checked in the clinic's time zone.
 | Reminders | `GET /reminders/pending?day=`, `POST /reminders/send`, `POST /appointments/:id/reminder`, `POST /reminders/nudge` | `pendingReminders`, `sendReminders`, `sendReminderFor`, `sendNudges` |
 | Inbox | `GET /conversations`, `GET /conversations/:id/messages`, `POST /conversations/:id/messages`, `POST /conversations/:id/template`, `POST /conversations/:id/notes`, `PATCH /conversations/:id`, `POST /conversations/:id/read` | `sendMessage`, `sendTemplateTo`, `addConvNote`, `patchConversation`, `markRead`, `ensureConversation` |
 | Templates | `POST /templates`, `POST /templates/:id/resubmit`, `DELETE /templates/:id` | `submitTemplate`, `resubmitTemplate`, `deleteTemplate` |
@@ -136,6 +134,8 @@ The server refuses a double booking (409) and a new or moved visit outside the c
 | Data | `GET /export` (the clinic's backup JSON), `GET /export/:kind.csv`, `POST /import` (only into a clinic with no patients yet) | Settings › Data |
 | WhatsApp webhook | `GET` and `POST /webhooks/whatsapp` (no session; Meta's signature instead) | `receiveMessage`, `onMessageRead` |
 | Live updates | `GET /events` (§6) | the cross-tab storage sync |
+
+The server refuses a double booking (409) and a new or moved visit outside the clinic's opening hours (400, `Refused`), checked in the clinic's time zone.
 
 **What the app loads.** Today the browser holds everything. A real clinic has years of
 data, so `GET /bootstrap` returns the working set:
