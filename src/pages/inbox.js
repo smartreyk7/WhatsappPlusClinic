@@ -16,7 +16,7 @@ import {
   canMessage,
   nextVisit,
   lastVisit,
-  apptsFor,
+  doneVisits,
   staff,
   member,
   authorName,
@@ -580,7 +580,7 @@ export default {
       const t = now();
       const nv = nextVisit(p.id);
       const lv = lastVisit(p.id);
-      const visits = apptsFor(p.id).filter((a) => a.status === 'done').length;
+      const visits = doneVisits(p.id);
       const hide = db().privacy.hideClinical;
       const notes = [...p.notes].sort((a, b) => b.at - a.at).slice(0, 3);
       const typed = R('side').querySelector('[data-persist="side-note"]')?.value || '';

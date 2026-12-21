@@ -363,6 +363,7 @@ export default {
                   'timezone',
                   'Time zone',
                   html`<select class="select" id="sc-timezone" name="timezone" data-change="set-clinic" data-k="timezone">${ZONES.map(([k, l]) => html`<option value="${k}" ${selected(c.timezone === k)}>${l}</option>`)}</select>`,
+                  { hint: LIVE ? 'Bookings are checked against opening hours in this time zone.' : '' },
                 )}
                 ${field(
                   'slotMins',
@@ -921,13 +922,14 @@ export default {
     function dataSec() {
       const s = db();
       const size = LIVE ? 0 : new Blob([JSON.stringify(s)]).size;
+      const visits = LIVE ? s.meta.appointmentCount : s.appointments.length; // live: the browser holds only a window of them
       const quota = 5 * 1024 * 1024;
       const mb = (b) => `${(b / 1024 / 1024).toFixed(1)} MB`;
       return html`${head('Data', LIVE ? "Back up or export your clinic's information." : 'Back up, export or start again with the information in this browser.')}
         <section class="card"><div class="card__body col" style="gap:14px">
           <div class="facts">${[
             ['Patients', num(s.patients.length)],
-            ['Appointments', num(s.appointments.length)],
+            ['Appointments', num(visits)],
             ['Conversations', num(s.conversations.length)],
             ['Templates', num(s.templates.length)],
           ].map(([l, v]) => html`<div class="fact"><div class="fact__label">${l}</div><div class="fact__value tnum">${v}</div></div>`)}</div>

@@ -3,9 +3,10 @@ import { seed, upgrade } from '../data/seed.js';
 import { addDays, startOfDay, DAY } from './format.js';
 import { deriveActivity } from './activity.js';
 import { LIVE } from '../config.js';
-import { snapshot, changes, saveChanges, loadAll } from './api.js';
+import { snapshot, changes, saveChanges, loadAll, fetchAppointments } from './api.js';
 
 const KEY = 'wpp:data:v1';
+const MAX_RANGE = 400 * DAY; // the most the server returns for one range
 // Timestamp fields that move with the calendar when the app is opened on a later day.
 const TS_KEYS = new Set(['at', 'start', 'scheduledAt', 'sentAt', 'createdAt', 'arrivedAt', 'calledAt', 'finishedAt', 'consentAt', 'lastCheckup', 'updatedAt', 'lastInboundAt']);
 
@@ -14,6 +15,7 @@ let saveTimer = 0;
 let saveFailed = false;
 let saved = null; // live: the records as the server last stored them
 let pushing = Promise.resolve();
+let loaded = null; // live: the visits fetched beyond the bootstrap; starts over with every bootstrap
 const subs = new Set();
 
 export function initStore() {
@@ -51,6 +53,7 @@ export function initLive(data) {
   const first = !state;
   state = upgrade(data);
   saved = snapshot(state);
+  loaded = { ranges: [[data.meta.window.from, data.meta.window.to]], patients: new Set() };
   // Send the last changes when the tab closes instead of waiting out the 300 ms.
   if (first) window.addEventListener('pagehide', () => saveTimer && (clearTimeout(saveTimer), push()));
 }
@@ -72,6 +75,55 @@ export function adoptRecord(kind, rec) {
   if (i < 0) state[kind].push(rec);
   else state[kind][i] = rec;
   saved[kind].set(rec.id, JSON.stringify(rec));
+  state.rev++;
+  subs.forEach((fn) => fn(state));
+}
+
+// The parts of [from, to) that no loaded range covers.
+function gaps(from, to) {
+  const out = [];
+  let at = from;
+  for (const [a, b] of [...loaded.ranges].sort((x, y) => x[0] - y[0])) {
+    if (b <= at) continue;
+    if (a >= to) break;
+    if (a > at) out.push([at, a]);
+    at = b;
+    if (at >= to) break;
+  }
+  if (at < to) out.push([at, to]);
+  return out;
+}
+
+/** Live: are these visits in the browser? `{from, to}` (ms) or `{patient}`. Always true in the demo, which holds them all. */
+export const appointmentsLoaded = ({ from, to, patient }) => !LIVE || (patient ? loaded.patients.has(patient) : !gaps(from, to).length);
+
+/**
+ * Live: fetch the visits the bootstrap left out, for `{from, to}` (ms, `to` not included) or `{patient}`.
+ * Ranges go to the server in chunks of 400 days; what is loaded already isn't fetched again. Rejects if a
+ * fetch fails, and then marks nothing as loaded.
+ */
+export async function loadAppointments(params) {
+  if (!LIVE) return;
+  await settled(); // a refused save reloads the bootstrap, which empties `loaded`: look only after it
+  if (appointmentsLoaded(params)) return;
+  const mem = loaded;
+  const chunks = ([a, b]) => Array.from({ length: Math.ceil((b - a) / MAX_RANGE) }, (_, i) => ({ from: a + i * MAX_RANGE, to: Math.min(b, a + (i + 1) * MAX_RANGE) }));
+  const asks = params.patient ? [{ patient: params.patient }] : gaps(params.from, params.to).flatMap(chunks);
+  const rows = (await Promise.all(asks.map(fetchAppointments))).flatMap((r) => r.appointments);
+  if (mem !== loaded) return loadAppointments(params); // the bootstrap was reloaded meanwhile: these rows may be older than it
+  const at = new Map(state.appointments.map((a, i) => [a.id, i]));
+  for (const rec of rows) {
+    const i = at.get(rec.id);
+    if (i === undefined) {
+      // Counted in meta.pastVisits until now; the total must not count it twice.
+      const past = state.meta.pastVisits;
+      if (rec.status === 'done' && past?.[rec.patientId] > 0) past[rec.patientId]--;
+      at.set(rec.id, state.appointments.push(rec) - 1);
+    } else if (JSON.stringify(state.appointments[i]) !== saved.appointments.get(rec.id)) continue; // an unsaved change here stays
+    else state.appointments[i] = rec;
+    saved.appointments.set(rec.id, JSON.stringify(rec));
+  }
+  for (const k of asks) k.patient ? loaded.patients.add(k.patient) : loaded.ranges.push([k.from, k.to]);
   state.rev++;
   subs.forEach((fn) => fn(state));
 }

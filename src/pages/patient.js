@@ -1,6 +1,7 @@
 import { html, setHTML, onAll, keepInputs } from '../core/dom.js';
 import { icon } from '../core/icons.js';
-import { db } from '../core/store.js';
+import { db, loadAppointments, appointmentsLoaded } from '../core/store.js';
+import { LIVE } from '../config.js';
 import { now } from '../core/clock.js';
 import { time, date, dateY, shortDay, weekday, monthYear, age, chatTime, phoneDigits, plural, MIN, DAY } from '../core/format.js';
 import { patient, clinician, fullName, apptsFor, conversationFor, lastVisit, nextVisit, upcoming, windowLeft, authorName } from '../core/select.js';
@@ -55,6 +56,24 @@ export default {
   mount(root, params) {
     let id = params.id;
     let tlLimit = 25;
+    let asked = ''; // live: the patient whose visits were last asked for, until they arrive
+    let failed = false;
+
+    // Live: the bootstrap holds only part of a patient's visits. Asked again after a refused save reloads it.
+    function loadHistory() {
+      if (!LIVE || asked === id || appointmentsLoaded({ patient: id })) return;
+      const pid = (asked = id);
+      failed = false;
+      loadAppointments({ patient: pid }).then(
+        () => asked === pid && (asked = ''),
+        () => {
+          if (id !== pid) return; // stays asked: no new try until the page is opened again
+          failed = true;
+          toast("Couldn't load older visits. Try again.", { tone: 'warn' });
+          timeline();
+        },
+      );
+    }
 
     function render() {
       const p = patient(id);
@@ -183,6 +202,7 @@ export default {
           </section>
         </div>
       </div>`);
+      loadHistory();
       timeline();
     }
 
@@ -211,6 +231,8 @@ export default {
         ].map(([k, l]) => html`<button type="button" class="seg__btn ${tl === k ? 'is-active' : ''}" data-action="pf-tl" data-f="${k}">${l}<span class="seg__count">${counts[k]}</span></button>`),
       );
       const list = all.filter((i) => tl === 'all' || i.kind === tl);
+      const loading = LIVE && !failed && !appointmentsLoaded({ patient: id }) && (tl === 'all' || tl === 'visits');
+      const note = (title) => html`<div style="padding:8px 0 16px">${empty(title, '', 'activity')}</div>`;
       const row = (ico, tone, title, sub, right) =>
         html`<div class="tl"><span class="tl__ico ${tone ? `is-${tone}` : ''}">${icon(ico, 15)}</span><div style="min-width:0"><div class="tl__title">${title}</div>${sub ? html`<div class="tl__sub">${sub}</div>` : ''}</div><div class="tl__right">${right}</div></div>`;
       const item = (i) => {
@@ -233,8 +255,9 @@ export default {
       };
       setHTML(
         root.querySelector('[data-region="timeline"]'),
-        list.length
+        list.length || loading
           ? [
+              loading ? note('Loading visits…') : '',
               ...list.slice(0, tlLimit).map((i, n, arr) => {
                 const month = monthYear(i.at);
                 const head = n === 0 || monthYear(arr[n - 1].at) !== month ? html`<div class="tl-month">${month}</div>` : '';
@@ -242,7 +265,7 @@ export default {
               }),
               list.length > tlLimit ? html`<div style="padding:12px 0;text-align:center"><button type="button" class="btn btn--sm" data-action="pf-tl-more">Show more</button></div>` : '',
             ]
-          : html`<div style="padding:8px 0 16px">${empty('Nothing here yet', '', 'activity')}</div>`,
+          : note('Nothing here yet'),
       );
     }
 
@@ -331,6 +354,7 @@ export default {
       refresh: () => keepInputs(root, render),
       update(p) {
         id = p.id;
+        asked = '';
         tl = 'all';
         tlLimit = 25;
         window.scrollTo(0, 0);

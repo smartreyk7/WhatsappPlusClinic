@@ -3,6 +3,7 @@ import { db } from './store.js';
 import { now } from './clock.js';
 import { dayKey, startOfDay, addDays, atTime, parseHHMM, MIN, HOUR, DAY } from './format.js';
 import { TAGS } from '../data/defs.js';
+import { LIVE } from '../config.js';
 
 let cache = { rev: -1 };
 
@@ -62,6 +63,8 @@ export function lastVisit(pid, t = now()) {
 export const nextVisit = (pid, t = now()) =>
   apptsFor(pid).find((a) => (a.status === 'booked' || a.status === 'confirmed' || a.status === 'arrived') && endOf(a) > t) || null;
 export const upcoming = (pid, t = now()) => apptsFor(pid).filter((a) => OPEN_STATUSES.has(a.status) && endOf(a) > t);
+// Live: the done visits the server didn't send (meta.pastVisits) plus those loaded.
+export const doneVisits = (pid) => (db().meta?.pastVisits?.[pid] || 0) + apptsFor(pid).filter((a) => a.status === 'done').length;
 
 // ---- Opening hours ----------------------------------------------------------
 export function hoursFor(day, clinicianId) {
@@ -294,6 +297,8 @@ const REMINDER_REPLIED = new Set(['confirmed', 'reschedule']);
 function templateMessages(since = 0) {
   const rows = [];
   const remName = reminderTemplateName();
+  // Live: reminders on visits before the window are already totalled in meta.remindersBefore (see templateUsage).
+  const windowFrom = LIVE ? db().meta.window.from : 0;
   for (const c of db().conversations) {
     let answered = false; // an inbound message comes after this one
     for (let i = c.messages.length - 1; i >= 0; i--) {
@@ -305,7 +310,7 @@ function templateMessages(since = 0) {
   }
   for (const a of db().appointments) {
     const r = a.reminder;
-    if (!r || r.sentAt < since || r.state === 'failed') continue;
+    if (!r || a.start < windowFrom || r.sentAt < since || r.state === 'failed') continue;
     rows.push({ name: remName, kind: 'reminder', sent: 1, read: REMINDER_READ.has(r.state) ? 1 : 0, replied: REMINDER_REPLIED.has(r.state) ? 1 : 0 });
   }
   for (const b of db().broadcasts) {
@@ -318,7 +323,9 @@ function templateMessages(since = 0) {
 /** Sent / read / replied counts per template name, all time. */
 export function templateUsage() {
   const out = new Map();
-  for (const r of templateMessages()) {
+  const rows = templateMessages();
+  if (LIVE) rows.push({ name: reminderTemplateName(), ...db().meta.remindersBefore });
+  for (const r of rows) {
     const u = out.get(r.name) || { sent: 0, read: 0, replied: 0 };
     u.sent += r.sent;
     u.read += r.read;

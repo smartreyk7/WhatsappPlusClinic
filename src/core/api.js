@@ -20,6 +20,8 @@ export const signIn = (email, password) => call('POST', '/auth/login', { email, 
 export const signOut = () => call('POST', '/auth/logout');
 export const loadAll = () => call('GET', '/bootstrap');
 export const saveChanges = (changes) => call('POST', '/sync', changes);
+// Visits the bootstrap left out: {from, to} (ms, `to` not included) or {patient}.
+export const fetchAppointments = (params) => call('GET', `/appointments?${new URLSearchParams(params)}`);
 // The Edit patient form's lock (B3b): 409 means someone else holds it; e.body says who.
 export const lockPatient = (id, takeover = false) => call('POST', `/patients/${id}/lock`, { takeover });
 export const beatPatient = (id, active) => call('POST', `/patients/${id}/lock/beat`, { active });
