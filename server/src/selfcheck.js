@@ -145,8 +145,10 @@ try {
     assert.equal(keys(p1), keys(p0), 'a patient has the same fields');
     assert.equal(p1.dob, p0.dob, 'birthday');
     assert.equal(p1.notes.length, p0.notes.length, 'notes');
-    const a0 = backup.appointments.find((x) => x.reminder && inWindow(x));
-    const a1 = state.appointments.find((x) => x.start === a0.start && x.type === a0.type && x.dur === a0.dur && x.status === a0.status);
+    // Read back by range, not from bootstrap, so the check doesn't depend on today's date.
+    const a0 = backup.appointments.find((x) => x.reminder);
+    const day0 = (await A.get(`/api/v1/appointments?from=${a0.start}&to=${a0.start + DAY}`)).json().appointments;
+    const a1 = day0.find((x) => x.start === a0.start && x.type === a0.type && x.dur === a0.dur && x.status === a0.status);
     assert.deepEqual(a1.reminder, a0.reminder, 'reminder');
     assert.equal(state.conversations.reduce((n, c) => n + c.messages.length, 0), a.counts.messages, 'messages');
     assert.equal(state.activity[0].p, [...backup.activity].sort((x, y) => y.at - x.at)[0].p, 'activity keeps the name');
@@ -493,7 +495,9 @@ try {
     const B = as(`wpp_session=${token}`);
     assert.equal((await B.get('/api/v1/bootstrap')).json().patients.length, backup.patients.length, 'this session is clinic B');
     assert.deepEqual((await B.get(`/api/v1/appointments?patient=${hist.patient}`)).json().appointments, [], "clinic A's patient is not there");
-    assert.deepEqual(idsOf(await B.get(range(from, to))), await sqlIds(b.clinicId, 'start_at >= $1 AND start_at < $2', [new Date(from), new Date(to)]), "clinic B's own rows only");
+    const theirs = idsOf(await B.get(range(from, to)));
+    assert.ok(theirs.length, 'clinic B has visits in this range');
+    assert.deepEqual(theirs, await sqlIds(b.clinicId, 'start_at >= $1 AND start_at < $2', [new Date(from), new Date(to)]), "clinic B's own rows only");
     assert.equal((await B.get(range(win.from, win.from + 400 * DAY))).json().appointments.some((x) => x.patientId === hist.patient), false, "none of clinic A's rows");
   });
   await app.close();

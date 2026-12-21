@@ -150,7 +150,7 @@ export async function patientRecord(db, id) {
 const SENT = `(start_at >= $1 AND start_at < $2
   OR id IN (SELECT DISTINCT ON (patient_id) id FROM appointments WHERE status = 'done' AND start_at < $1 ORDER BY patient_id, start_at DESC, id DESC)
   OR id IN (SELECT DISTINCT ON (patient_id) id FROM appointments WHERE status IN ('booked', 'confirmed', 'arrived') AND start_at >= $2 ORDER BY patient_id, start_at, id))`;
-// From the start of the day 60 days ago to the end of the day 90 days ahead, on the clinic's own clock (a day is not always 24 hours).
+// From the start of the day 60 days ago up to, not including, the start of day 91 (so through the end of day 90), on the clinic's own clock (a day is not always 24 hours).
 const WINDOW = `(date_trunc('day', now() AT TIME ZONE timezone) - interval '60 days') AT TIME ZONE timezone AS win_from,
   (date_trunc('day', now() AT TIME ZONE timezone) + interval '91 days') AT TIME ZONE timezone AS win_to`;
 
