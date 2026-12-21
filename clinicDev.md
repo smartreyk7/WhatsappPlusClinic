@@ -4,7 +4,7 @@ This file is the source of truth for building the app: what it is, where it stan
 built, how every change is made and checked, and what comes next. The `/clinicdev` command
 reads it before each task and writes progress back into it, so keep it current.
 
-Last updated 2026-12-13, after commit `8b90c6e` (H14 and H15 done, H16 done in the local tests; phase 1 trimmed; B1 next).
+Last updated 2026-12-13, after B3b (shared patient editing; B2–B4 and B3b not yet committed; B3c next).
 
 ## Contents
 
@@ -106,9 +106,15 @@ Known gaps (each is a task in phase 1):
 backend yet. Node 18 or later for tooling.
 
 **Run it.**
-- `node scripts/start-local-app.js` (or `npm run local:start`) starts Vite in the background on
-  <http://localhost:5173>, with logs in `.runtime/`.
-- `node scripts/stop-local-app.js` stops it.
+- `node scripts/start-local-app.js` (or `npm run local:start`) starts, in the background: the
+  project's private PostgreSQL (`.runtime/pgdata`, 127.0.0.1:5433), the API server
+  (<http://127.0.0.1:8787/api/v1/health>) and Vite (<http://localhost:5173>), with logs in
+  `.runtime/`. Without `.runtime/pgdata` or `server/.env` it starts the front end only.
+  With the API up it also starts the live app (<http://localhost:5174>, `vite --mode live`):
+  staff sign in and the data comes from the database. Test sign-ins are in
+  `.runtime/test-logins.txt`; `cd server && npm run set-password -- <email>` makes new ones.
+- `node scripts/stop-local-app.js` (or `npm run local:stop`) stops all three; the database
+  shuts down cleanly with `pg_ctl`.
 - `npx vite` runs it in the foreground.
 - `npx vite build` writes `dist/` with `base: './'`. Delete `dist/` after a local check.
 
@@ -812,21 +818,63 @@ Incoming WhatsApp messages reach the local server through a `cloudflared` tunnel
     AWS with US and India regions; matches the demo (shared notifications, Clinician =
     Member); every demo write has an endpoint; reports and last/next visit worked out by
     the server.
-- [~] **B2** Server skeleton with database and migrations · L
+- [x] **B2** Server skeleton with database and migrations · L
   - Do:
     - Server, database, migrations and a health check.
     - Import a WhatsappPlus backup JSON into staging.
     - Write `.env.example`; no secrets in git.
   - Done when: the server runs locally and in staging, and a backup imports.
   - Needs: D5
-- [ ] **B3** Front-end data layer: demo or live · L
+  - Done: 2026-12-13 · Locally (staging waits for production, phase 5). `server/`: Fastify
+    and `pg` only; `migrations/001_init.sql` (every demo record type, `clinic_id` on each,
+    forced row-level security); a migration runner; `import.js` (a demo backup becomes a
+    new clinic, region from its number, IDs and links remapped); `GET /api/v1/health`;
+    `npm run check` (7 checks on `wpp_test`, all pass). Runs on a private PostgreSQL 16 in
+    `.runtime/pgdata`, port 5433, created with the installed binaries so the owner's own
+    PostgreSQL (5432) and its admin password are untouched. The demo data is imported:
+    480 patients, 6,191 visits, 14 chats.
+- [x] **B3** Front-end data layer: demo or live · L
   - Do:
     - Add `src/core/api.js` with two transports: today's store (demo) and HTTP (live), chosen
       in `config.js`.
     - `ops.js` writes through it, with optimistic updates and rollback on error.
   - Done when: the same UI runs on either transport, and a failed write rolls back visibly.
   - Needs: B1, B2
-- [ ] **B4** Staff sign-in and server-side roles · L
+  - Done: 2026-12-13 · Live mode (`vite --mode live`, port 5174): data from `GET /bootstrap`,
+    changes sent as one `POST /sync` per edit (changed records only) and checked by the server
+    in one transaction; a refused save reloads the server's data and says why. No simulations,
+    real time, UUIDs, sending blocked until B5. Demo mode unchanged (238 QA tests pass).
+    Shortcuts moved to B3b.
+- [x] **B3b** Shared patient editing: field-level saves and an edit lock · L
+  - Why: B3 sent whole changed records, so two people working on one patient overwrote each
+    other. The owner wants staff to see who is editing a patient before they start typing.
+  - Decided with the owner (2026-12-13): lock only the Edit patient form (reading a patient
+    or one-click changes never block anyone); take over after 5 minutes. Design:
+    `docs/superpowers/specs/2026-12-13-shared-patient-editing-design.md`; plan:
+    `docs/superpowers/plans/2026-12-13-shared-patient-editing.md`.
+  - Done when: two browsers change different fields of one patient and both stay; a second
+    person sees who is editing and can't save; take-over after 5 idle minutes; a closed tab
+    frees the lock within 90 s; a new patient can be added in the live app.
+  - Done: 2026-12-13 · Saves send only changed fields (`patch`); `edit_locks` table with lock,
+    heartbeat and release endpoints; the server refuses detail changes from anyone but the
+    lock holder; Edit patient shows "X is editing this patient", Take over, and "took over" /
+    "signed out" banners; tags and labels merge (two people tagging keep both); new live patients
+    get UUIDs. 24 server checks, two-browser checks; a fresh code review's 4 important findings
+    and 2 more fixed.
+  - Left for later (small, from the review): a rare lock reply without a name breaks the
+    banner; a failed heartbeat forgets recent typing; a hand-made API save of a whole patient
+    skips the lock; a patient deleted while its form is open retries quietly (no delete exists
+    yet); idle time rounds up to a second early.
+- [ ] **B3c** Server-side booking rules and a data window · L
+  - Why: the server checks roles, types and database rules but not the screens' own rules,
+    and bootstrap sends every appointment ever.
+  - Do: move the rules in `ops.js` to the server (ADR §5 endpoints: double booking, opening
+    hours, consent, the 24-hour window); bootstrap a -30/+90 day window; serve Reports from
+    `GET /reports`.
+  - Done when: a double booking sent straight to the API is refused; bootstrap size no longer
+    grows with years of visits; Reports match the demo's numbers.
+  - Needs: B3b. Must be done before staff share the live app.
+- [x] **B4** Staff sign-in and server-side roles · L
   - Do:
     - Sign-in following D8.
     - Sessions in httpOnly cookies; passwords hashed with argon2 if passwords are used.
@@ -835,6 +883,22 @@ Incoming WhatsApp messages reach the local server through a `cloudflared` tunnel
   - Done when: nothing is readable without signing in, and a Member is refused admin actions
     by the server.
   - Needs: D8, B2
+  - Done: 2026-12-13 · Email and password sign-in (Argon2id), opaque session token in an
+    httpOnly SameSite=Lax cookie (only its hash stored; 12 h idle, 30 days max), 10 tries a
+    minute, 15-minute lock after 10 wrong passwords, same-site check on writes, Admin-only
+    settings/team/clinicians on the server, consent changes logged with who made them, an
+    `audit_log` for sign-ins and saves. `npm run set-password` sets test passwords. Two-factor
+    and invites moved to B4b.
+- [ ] **B4b** Two-factor, invites and choosing a clinic · M
+  - Why: D8 asks for optional two-factor and invites; B4 has neither, and a person on two
+    clinics' teams always signs in to the first.
+  - Do: TOTP enrolment and check (`otpauth`); invite links that let the person set their own
+    password; a clinic switcher; an admin may change a team member's email only when that
+    person is on no other clinic's team (else the invite would go to a new address and open
+    the other clinic).
+  - Done when: an invited person signs up from the link, two-factor is asked when turned on,
+    and a shared person's email can't be changed by one clinic.
+  - Needs: B4
 - [ ] **B5** Send through the WhatsApp Cloud API · M
   - Do:
     - A server endpoint for templates (with components) and free-form messages, the latter
@@ -988,6 +1052,29 @@ The owner decides these; tasks that need one wait until it is marked `[x]` with 
 ## 12. Progress log
 
 Newest first. One line per task or session: date, task, what changed, files, commit.
+
+- 2026-12-13 · B3b · Shared patient editing: field-level saves, the Edit patient lock with
+  take-over, new live patients get UUIDs; B3c added. Files: `server/migrations/003_edit_locks.sql`,
+  `server/src/locks.js`, `server/src/data.js`, `server/src/index.js`, `server/src/selfcheck.js`,
+  `src/core/api.js`, `src/core/store.js`, `src/core/ops.js`, `src/ui/edit-lock.js`,
+  `src/ui/forms.js`, `docs/superpowers/specs/2026-12-13-shared-patient-editing-design.md`,
+  `docs/superpowers/plans/2026-12-13-shared-patient-editing.md`.
+
+- 2026-12-13 · B4, B3 · Staff sign-in and the live app: sessions, lockout, audit log,
+  server-side roles, bootstrap and save endpoints, live mode on port 5174 with a sign-in
+  page; activity names kept on import. Files: `server/migrations/002_auth.sql`,
+  `server/src/auth.js`, `server/src/data.js`, `server/src/set-password.js`,
+  `server/src/index.js`, `server/src/db.js`, `server/src/import.js`, `server/src/selfcheck.js`,
+  `server/package.json`, `src/config.js`, `src/core/api.js`, `src/core/store.js`,
+  `src/core/clock.js`, `src/core/activity.js`, `src/core/ops.js`, `src/main.js`,
+  `src/pages/signin.js`, `src/pages/settings.js`, `src/ui/shell.js`, `src/styles/pages.css`,
+  `vite.config.js`, `.env.live`.
+
+- 2026-12-13 · B2 · Local server and database: schema for all demo data with clinic
+  separation, migrations, backup import, health check, self-check. Files: `server/`
+  (`package.json`, `.env.example`, `migrations/001_init.sql`, `src/db.js`, `src/migrate.js`,
+  `src/import.js`, `src/index.js`, `src/selfcheck.js`), `.gitignore`,
+  `docs/adr-001-backend.md`. Local only: `server/.env`, `.runtime/pgdata`.
 
 - 2026-12-13 · B1 · Server design approved (ADR-001). Files: `docs/adr-001-backend.md`,
   `clinicDev.md`.

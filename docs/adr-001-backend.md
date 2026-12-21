@@ -109,6 +109,14 @@ appointment and invite forms, and the notification menu. The server repeats ever
 the app checks (clashing bookings, opening hours, consent, the 24-hour window) and has the
 last word.
 
+**Built first (B3, a stepping stone).** The live app saves through two endpoints:
+`GET /bootstrap` (everything, in the demo's shape) and `POST /sync` (the records that changed,
+removals and changed settings, applied in one transaction). The server checks the session,
+roles (Admin-only settings, team and clinicians), types, database rules and clinic separation,
+and logs consent changes and every save. It doesn't yet repeat the screens' own rules, and a
+changed record carries only its changed fields (`patch`, B3b). The Edit patient form holds a
+per-patient edit lock (`/patients/:id/lock`, B3b). B3c replaces the rest with the endpoints below.
+
 | Area | Endpoints | Replaces in the demo |
 |---|---|---|
 | Start-up | `GET /session`, `GET /bootstrap` | loading the browser store |
@@ -242,16 +250,16 @@ chooses the data source from the build settings, and both are checked side by si
 
 ## 11. What B2 will add to the project
 
-These are new dependencies, so they need the owner's yes when B2 starts:
+New dependencies, approved with this design; each is added by the task that needs it.
+Migrations need no package: numbered SQL files and a 30-line runner (`server/src/migrate.js`).
 
 | Package | Why |
 |---|---|
-| `fastify`, `@fastify/cookie`, `@fastify/rate-limit` | The server, cookies, sign-in rate limits |
-| `pg` | PostgreSQL client |
-| `node-pg-migrate` | Numbered SQL migrations |
-| `argon2` | Password hashing |
-| `otpauth` | Two-factor codes |
-| `pg-boss` | Scheduled jobs in PostgreSQL |
+| `fastify` (B2), `@fastify/cookie`, `@fastify/rate-limit` (B4) | The server, cookies, sign-in rate limits |
+| `pg` (B2) | PostgreSQL client |
+| `argon2` (B4) | Password hashing |
+| `otpauth` (B4) | Two-factor codes |
+| `pg-boss` (B8) | Scheduled jobs in PostgreSQL |
 
 The server lives in `server/` in this repository, so the front end and server change
 together. It uses the PostgreSQL 16 service already on the owner's computer; the owner
