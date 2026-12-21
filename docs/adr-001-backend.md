@@ -121,12 +121,14 @@ per-patient edit lock (`/patients/:id/lock`, B3b). B3c replaces the rest with th
 |---|---|---|
 | Start-up | `GET /session`, `GET /bootstrap` | loading the browser store |
 | Patients | `POST /patients`, `PATCH /patients/:id`, `POST /patients/:id/consent`, `POST /patients/:id/tags`, `POST /patients/:id/notes`, `GET /patients/:id` (full record and history) | `savePatient`, `setConsent`, `setTag`, `addPatientNote` |
-| Visits | `POST /appointments`, `PATCH /appointments/:id`, `POST /appointments/:id/status`, `GET /appointments?from=&to=` | `saveAppointment`, `setApptStatus`, `conflicts`, `restoreConflict` |
+| Visits | `POST /appointments`, `PATCH /appointments/:id`, `POST /appointments/:id/status`, `GET /appointments?from=&to=` (at most 400 days per request), `GET /appointments?patient=` | `saveAppointment`, `setApptStatus`, `conflicts`, `restoreConflict` |
+
+The server refuses a double booking (409) and a new or moved visit outside the clinic's opening hours (400, `Refused`), checked in the clinic's time zone.
 | Reminders | `GET /reminders/pending?day=`, `POST /reminders/send`, `POST /appointments/:id/reminder`, `POST /reminders/nudge` | `pendingReminders`, `sendReminders`, `sendReminderFor`, `sendNudges` |
 | Inbox | `GET /conversations`, `GET /conversations/:id/messages`, `POST /conversations/:id/messages`, `POST /conversations/:id/template`, `POST /conversations/:id/notes`, `PATCH /conversations/:id`, `POST /conversations/:id/read` | `sendMessage`, `sendTemplateTo`, `addConvNote`, `patchConversation`, `markRead`, `ensureConversation` |
 | Templates | `POST /templates`, `POST /templates/:id/resubmit`, `DELETE /templates/:id` | `submitTemplate`, `resubmitTemplate`, `deleteTemplate` |
 | Broadcasts | `POST /broadcasts`, `PATCH /broadcasts/:id`, `POST /broadcasts/:id/duplicate`, `POST /broadcasts/:id/send`, `POST /broadcasts/:id/unschedule`, `DELETE /broadcasts/:id` | `saveBroadcast`, `duplicateBroadcast`, `sendBroadcast`, `unscheduleBroadcast`, `deleteBroadcast`, `resumeDelivery` |
-| Reports | `GET /reports?weeks=4` or `12` | the sums in `src/pages/reports.js` |
+| Reports | None of its own: the page loads its period's visits with `GET /appointments?from=&to=` and works the sums out in the browser | the sums in `src/pages/reports.js`, with the same code as the demo, so the numbers can't drift |
 | Clinic settings | `PATCH /clinic` (details, hours, slot length), `PATCH /clinic/settings` (reminders, auto-replies and their rules, saved replies, privacy) | the Settings handlers |
 | WhatsApp connection | `POST /whatsapp/connect`, `POST /whatsapp/disconnect`, `POST /whatsapp/verify-token`, `PATCH /whatsapp` (webhook fields, checklist) | Settings › WhatsApp and the Connect form |
 | Team | `POST /invites`, `PATCH /members/:id`, `DELETE /members/:id`, `PATCH /clinicians/:id` (room, working days, colour) | the invite form and Settings › Team |
@@ -145,8 +147,9 @@ data, so `GET /bootstrap` returns the working set:
   recalls use only these);
 - open conversations with their last 50 messages, and the notifications.
 
-Reports come from `GET /reports`, worked out by the server over the whole period, because
-they need 12 weeks of visits. A patient's full record, older visits and older messages load
+Reports load their period's visits with `GET /appointments?from=&to=` and work the sums out
+in the browser, with the same code as the demo, so the numbers can't drift. If loading a
+12-week report proves slow, server-side sums can become a later task. A patient's full record, older visits and older messages load
 when a page asks for them. The read helpers in `select.js` keep working on this partial
 copy; that is the main front-end change in B3.
 
