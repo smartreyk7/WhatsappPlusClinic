@@ -168,15 +168,23 @@ export default {
     const visits = (days) => days.flatMap((d) => apptsOn(d));
 
     // Live: the bootstrap holds only part of the visits. The shown day (with the next working day, which a tile counts) or week
-    // is fetched once; after a failure there is no new try until the range changes, so it can't loop or repeat the toast.
+    // is fetched once; after a failure there is no new try until the range changes or Try again is pressed, so it can't loop or
+    // repeat the toast. A failed range shows a failure block, never the part of its visits the browser happens to hold.
     let asked = '';
     let failed = false;
     const span = () => (view === 'day' ? { from: day, to: addDays(nextWorkingDay(day), 1) } : { from: mondayOf(day), to: addDays(mondayOf(day), 7) });
     const waiting = () => LIVE && !failed && !appointmentsLoaded(span());
+    const broken = () => LIVE && failed && !appointmentsLoaded(span());
     function loadShown() {
       const p = span();
       const key = `${p.from}-${p.to}`;
-      if (!LIVE || asked === key || appointmentsLoaded(p)) return;
+      if (!LIVE) return;
+      if (appointmentsLoaded(p)) {
+        asked = ''; // a failure belongs to the range that failed: coming back to it later asks again
+        failed = false;
+        return;
+      }
+      if (asked === key) return;
       asked = key;
       failed = false;
       loadAppointments(p).then(
@@ -506,6 +514,8 @@ export default {
         content = empty('No clinicians shown', 'Turn a clinician back on to see their visits.', 'users', html`<button type="button" class="btn btn--sm" data-action="sch-all">Show all clinicians</button>`);
       } else if (waiting()) {
         content = empty('Loading visits…', '', 'calendar');
+      } else if (broken()) {
+        content = empty("Couldn't load older visits.", '', 'alert', html`<button type="button" class="btn btn--sm" data-action="sch-retry">Try again</button>`);
       } else if (view === 'day' && !isOpen(day) && !apptsOn(day).some(live)) {
         const next = stepDay(day, 1);
         content = empty(`The clinic is closed on ${weekdayLong(day)}`, 'Nothing can be booked on this day.', 'calendar', html`<button type="button" class="btn btn--sm" data-action="sch-goto" data-d="${next}">Go to ${shortDay(next)}</button>`);
@@ -865,6 +875,11 @@ export default {
           filters();
           grid();
           legend();
+        },
+        'sch-retry': () => {
+          asked = '';
+          failed = false;
+          render();
         },
         'sch-day': (el) => go(Number(el.dataset.d), 'day'),
         'sch-goto': (el) => go(Number(el.dataset.d)),

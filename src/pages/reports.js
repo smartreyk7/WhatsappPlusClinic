@@ -547,13 +547,20 @@ export default {
     let animate = true;
     let data = null;
     // Live: the bootstrap holds only part of the visits; the period and the one before it are fetched first. After a failure
-    // there is no new try until the period is picked again, so it can't loop or repeat the toast.
+    // there is no new try until the period is picked again or Try again is pressed, so it can't loop or repeat the toast.
+    // A failed period shows a failure block, never numbers counted from the part of the visits the browser holds.
     let asked = 0;
     let failed = false;
     const span = () => ({ from: period(now()).prevStart, to: now() });
     function loadPeriod() {
       const w = weeks;
-      if (!LIVE || failed || asked === w || appointmentsLoaded(span())) return;
+      if (!LIVE) return;
+      if (appointmentsLoaded(span())) {
+        asked = 0;
+        failed = false;
+        return;
+      }
+      if (failed || asked === w) return;
       asked = w;
       loadAppointments(span()).then(
         () => asked === w && (asked = 0),
@@ -567,13 +574,15 @@ export default {
     }
     const range = () => `${date(data.start)} – ${dateY(data.t)}`;
 
+    const periods = () => html`<div class="seg" role="group" aria-label="Period">${[4, 12].map(
+        (w) => html`<button type="button" class="seg__btn ${weeks === w ? 'is-active' : ''}" data-action="rep-weeks" data-w="${w}" aria-pressed="${String(weeks === w)}">${w} weeks</button>`,
+      )}</div>`;
+
     function header() {
       setHeader({
         title: 'Reports',
         sub: `${range()} · last ${weeks} weeks, this one so far`,
-        actions: html`<div class="seg" role="group" aria-label="Period">${[4, 12].map(
-            (w) => html`<button type="button" class="seg__btn ${weeks === w ? 'is-active' : ''}" data-action="rep-weeks" data-w="${w}" aria-pressed="${String(weeks === w)}">${w} weeks</button>`,
-          )}</div>
+        actions: html`${periods()}
           <button type="button" class="btn" data-action="rep-export" aria-haspopup="menu">${icon('download', 16)} Export ${icon('chevD', 14)}</button>`,
       });
     }
@@ -634,7 +643,15 @@ export default {
 
     function render() {
       loadPeriod();
-      if (LIVE && !failed && !appointmentsLoaded(span())) {
+      if (LIVE && !appointmentsLoaded(span())) {
+        if (failed) {
+          data = null; // so Try again waits like a first paint
+          animate = true;
+          setHeader({ title: 'Reports', actions: periods() });
+          setHTML(R('stats'), '');
+          setHTML(R('grid'), html`<div style="grid-column:1/-1">${empty("Couldn't load older visits.", '', 'alert', html`<button type="button" class="btn btn--sm" data-action="rep-retry">Try again</button>`)}</div>`);
+          return;
+        }
         // The first paint waits for the numbers; a changed period keeps the old screen until they arrive.
         if (!data) {
           setHeader({ title: 'Reports' });
@@ -712,6 +729,11 @@ export default {
           failed = false;
           asked = 0;
           animate = true;
+          render();
+        },
+        'rep-retry': () => {
+          failed = false;
+          asked = 0;
           render();
         },
         'rep-export': (el) =>
