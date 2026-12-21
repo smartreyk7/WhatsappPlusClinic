@@ -1,6 +1,8 @@
 // The clinic's data in the shape the screens use (the demo's state), read from and written to
 // the tables. One field list per kind serves both directions, so they cannot drift apart.
 
+import { assertBookable } from './booking.js';
+
 export const ts = (ms) => (ms == null ? null : new Date(ms));
 /** The demo stores birthdays as local midnight; keep the calendar date. */
 export const day = (ms) => {
@@ -195,10 +197,28 @@ export async function bootstrap(db, clinicId, userId) {
 const isList = (v) => Array.isArray(v) && v.every((x) => x && typeof x === 'object' && typeof x.id === 'string');
 
 /**
+ * Opening hours and the past rule for new visits, and the hours for visits moved, resized or given to another clinician
+ * (the patch is merged over the stored visit). A change of status or other fields is never checked here.
+ */
+async function checkBookings(db, clinicId, recs, patches) {
+  const moved = patches.filter((p) => ['start', 'dur', 'clinicianId'].some((f) => f in p));
+  if (!recs.length && !moved.length) return;
+  const clinic = (await db.query('SELECT timezone, hours, slot_mins FROM clinics WHERE id = $1', [clinicId])).rows[0];
+  const now = Date.now();
+  for (const r of recs) await assertBookable(db, clinic, r, { isNew: true, now });
+  if (!moved.length) return;
+  const stored = new Map((await db.query('SELECT id, start_at, dur_mins, clinician_id FROM appointments WHERE id = ANY($1::uuid[])', [moved.map((p) => p.id)])).rows.map((r) => [r.id, r]));
+  for (const p of moved) {
+    const was = stored.get(p.id); // a visit that was removed is refused by the patch itself
+    if (was) await assertBookable(db, clinic, { start: p.start ?? ms(was.start_at), dur: p.dur ?? was.dur_mins, clinicianId: p.clinicianId ?? was.clinician_id }, { isNew: false, now });
+  }
+}
+
+/**
  * Apply what changed on screen: { upsert: {kind: [new records]}, patch: {kind: [{id, …changed fields}]}, remove: {kind: [ids]},
  * settings: {clinic, whatsapp, reminders, …} }.
  * Runs inside inClinic, so it is all or nothing. Returns a summary for the audit log.
- * shortcut: the server checks roles, types and the database rules, not each screen's own rules (double booking, template review); per-action endpoints come in B3b.
+ * shortcut: the server checks roles, types, the database rules and the booking rules, not each screen's own rules (template review); per-action endpoints come in B3b.
  */
 export async function applyChanges(db, { clinicId, userId, access }, body) {
   const { upsert: up = {}, patch = {}, remove = {}, settings = {} } = body || {};
@@ -242,6 +262,7 @@ export async function applyChanges(db, { clinicId, userId, access }, body) {
       await saveTeam(db, clinicId, recs);
       continue;
     }
+    if (k === 'appointments') await checkBookings(db, clinicId, recs, patches);
     const all = [...recs, ...patches];
     const before = k === 'patients' ? new Map((await db.query('SELECT id, consent FROM patients WHERE id = ANY($1::uuid[])', [all.map((r) => r.id)])).rows.map((r) => [r.id, r.consent])) : null;
     if (recs.length) await upsert(db, KINDS[k], clinicId, recs);

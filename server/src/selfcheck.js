@@ -1,5 +1,5 @@
-// Self-check for B2 and B4: empties the TEST database, migrates it, imports a demo backup twice
-// and checks counts, clinic separation, sign-in, roles, saving and the health endpoint.
+// Self-check for B2, B4 and B3c: empties the TEST database, migrates it, imports a demo backup twice
+// and checks counts, clinic separation, sign-in, roles, saving, booking rules and the health endpoint.
 // Never touches DATABASE_URL.
 // Usage: npm run check -- [backup.json]   (default: ../.runtime/demo-backup.json)
 import assert from 'node:assert/strict';
@@ -42,8 +42,13 @@ try {
     assert.throws(() => regionOf('+44 20 7946 0000'));
   });
 
-  const a = await importBackup(pool, backup);
-  const b = await importBackup(pool, backup);
+  // The backup's clinic says America/Los_Angeles, but its visit times were made on India time.
+  const kolkata = { ...backup, clinic: { ...backup.clinic, timezone: 'Asia/Kolkata' } };
+  const a = await importBackup(pool, kolkata);
+  const b = await importBackup(pool, kolkata);
+  const DAY = 86400000;
+  // The same weekday and clock time, a whole number of weeks on and 120+ days ahead: later than every visit in the backup, so no overlap and not "already passed".
+  const later = (t) => t + Math.ceil((Date.now() + 120 * DAY - t) / (7 * DAY)) * 7 * DAY;
   const count = (clinicId, table) => inClinic(pool, clinicId, async (db) => (await db.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n);
 
   await check('every record is imported', async () => {
@@ -148,7 +153,7 @@ try {
   await check('saving changes round-trips and logs consent', async () => {
     const p = { ...state.patients.find((x) => x.consent !== 'opted_out'), consent: 'opted_out', consentAt: Date.now() };
     const gone = state.appointments[0];
-    const added = { ...gone, id: randomUUID(), start: gone.start + 7 * 86400000, reminder: null };
+    const added = { ...gone, id: randomUUID(), start: later(gone.start), reminder: null };
     const res = await M.sync({ upsert: { patients: [p], appointments: [added] }, remove: { appointments: [gone.id] } });
     assert.equal(res.statusCode, 200, res.body);
     const next = (await M.get('/api/v1/bootstrap')).json();
@@ -250,7 +255,7 @@ try {
     const theirs = await inClinic(pool, b.clinicId, async (db) => (await db.query('SELECT id FROM patients LIMIT 1')).rows[0].id);
     const p = { ...state.patients[0], id: theirs, first: 'Hijacked' };
     assert.equal((await A.sync({ upsert: { patients: [p] } })).statusCode, 403, "another clinic's patient");
-    const bad = { ...state.appointments[1], status: 'teleported' };
+    const bad = { ...state.appointments[1], start: later(state.appointments[1].start), status: 'teleported' };
     const ok = { ...state.patients[1], first: 'Changed' };
     assert.equal((await A.sync({ upsert: { patients: [ok], appointments: [bad] } })).statusCode, 400, 'a broken rule');
     const after = (await A.get('/api/v1/bootstrap')).json();
@@ -296,6 +301,78 @@ try {
       remove: { appointments: ['a1'] },
       settings: { clinic: { name: 'Y' } },
     });
+  });
+
+  // ---- Booking rules (B3c) ----
+  const doc = state.clinicians[0];
+  const IST = 330 * 60000;
+  /** The clinic's midnight (India time) of the first weekday `dow` (0 = Sunday) on or after `from`. */
+  const dayOf = (dow, from) => {
+    const d = new Date(from + IST); // its UTC fields read as the clinic's clock
+    d.setUTCDate(d.getUTCDate() + ((dow - d.getUTCDay() + 7) % 7));
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - IST;
+  };
+  const clock = (h, m = 0) => (h * 60 + m) * 60000;
+  const [sun, mon, sat] = [0, 1, 6].map((dow) => dayOf(dow, Date.now() + 120 * DAY));
+  await inClinic(pool, a.clinicId, async (db) => {
+    const hours = Array.from({ length: 7 }, (_, d) => ({ closed: d === 0, open: '09:00', close: '18:00' }));
+    await db.query('UPDATE clinics SET hours = $2 WHERE id = $1', [a.clinicId, JSON.stringify(hours)]);
+    await db.query("UPDATE clinicians SET days = '{1,2,3,4,5}' WHERE id = $1", [doc.id]);
+  });
+  const visit = (start, dur = 30) => ({ id: randomUUID(), patientId: state.patients[0].id, clinicianId: doc.id, start, dur, type: 'Consultation', status: 'booked' });
+  const book = (v) => A.sync({ upsert: { appointments: [v] } });
+  const patchVisit = (id, p) => A.sync({ patch: { appointments: [{ id, ...p }] } });
+  const taken = 'That time was just taken. Pick another one.';
+
+  await check('a double booking is refused', async () => {
+    const [first, second] = [visit(mon + clock(10)), visit(mon + clock(10, 15))];
+    assert.equal((await book(first)).statusCode, 200);
+    const res = await book(second);
+    assert.equal(res.statusCode, 409);
+    assert.equal(res.json().message, taken);
+    const saved = await inClinic(pool, a.clinicId, (db) => db.query('SELECT id FROM appointments WHERE id = ANY($1::uuid[])', [[first.id, second.id]]));
+    assert.deepEqual(saved.rows.map((r) => r.id), [first.id], 'only the first is saved');
+  });
+
+  await check('two bookings of one slot at once: one wins', async () => {
+    const codes = (await Promise.all([book(visit(mon + clock(11))), book(visit(mon + clock(11)))])).map((r) => r.statusCode).sort();
+    assert.deepEqual(codes, [200, 409]);
+  });
+
+  await check('bringing back a cancelled visit into a taken slot is refused', async () => {
+    const was = visit(mon + clock(14));
+    assert.equal((await book(was)).statusCode, 200);
+    assert.equal((await patchVisit(was.id, { status: 'cancelled' })).statusCode, 200);
+    assert.equal((await book(visit(mon + clock(14)))).statusCode, 200, 'a cancelled visit frees its slot');
+    const back = await patchVisit(was.id, { status: 'booked' });
+    assert.equal(back.statusCode, 409);
+    assert.equal(back.json().message, taken);
+  });
+
+  await check('opening hours are checked in clinic time', async () => {
+    const refused = async (start, message) => {
+      const res = await book(visit(start));
+      assert.equal(res.statusCode, 400, message);
+      assert.equal(res.json().message, message);
+    };
+    await refused(sun + clock(5), 'The clinic is closed on Sundays.'); // 23:30 UTC on Saturday
+    await refused(sat + clock(10), `${doc.name} doesn't work on Saturdays.`);
+    await refused(mon + clock(8, 45), 'The clinic opens at 09:00 (clinic time).');
+    await refused(mon + clock(17, 45), 'The clinic closes at 18:00 (clinic time).');
+    await refused(mon + clock(12, 15), 'That time overlaps the lunch break, 12:30–13:30 (clinic time).');
+    assert.equal((await book(visit(mon + clock(9)))).statusCode, 200, '09:00 in Kolkata is 03:30 UTC');
+  });
+
+  await check('old visits stay editable', async () => {
+    const old = await inClinic(pool, a.clinicId, async (db) => (await db.query('SELECT id, start_at FROM appointments ORDER BY start_at LIMIT 1')).rows[0]);
+    const day = dayOf(1, old.start_at.getTime() - 60 * DAY); // a Monday before every other visit
+    await inClinic(pool, a.clinicId, (db) => db.query('UPDATE appointments SET start_at = $2 WHERE id = $1', [old.id, new Date(day + clock(7))]));
+    assert.equal((await patchVisit(old.id, { status: 'done' })).statusCode, 200, 'a status change is never checked against hours or the clock');
+    assert.equal((await patchVisit(old.id, { start: day + clock(10) })).statusCode, 200, 'a past visit can be moved back (undo)');
+    assert.equal((await patchVisit(old.id, { dur: 20 })).statusCode, 200, 'and resized');
+    const res = await book(visit(day + clock(11)));
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json().message, 'That time has already passed. Pick a later one.');
   });
   await app.close();
 

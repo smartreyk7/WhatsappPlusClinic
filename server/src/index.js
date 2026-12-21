@@ -45,6 +45,8 @@ export function buildApp(pool) {
   app.setErrorHandler((e, req, reply) => {
     if (e instanceof Refused) return reply.code(e.status).send({ message: e.message });
     if (e.statusCode && e.statusCode < 500) return reply.code(e.statusCode).send({ message: e.message });
+    // Another visit took the slot first (the booking overlap rule).
+    if (e.code === '23P01') return reply.code(409).send({ message: 'That time was just taken. Pick another one.' });
     // Wrong data (22…), a broken database rule (23…) or another clinic's row (42501): the change is refused, nothing is saved.
     if (/^(22|23)/.test(e.code || '')) return reply.code(400).send({ message: `The change was refused: ${e.message}` });
     if (e.code === '42501') return reply.code(403).send({ message: 'The change was refused: that record belongs to another clinic.' });
