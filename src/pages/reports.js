@@ -1,10 +1,11 @@
 import { html, setHTML, onAll } from '../core/dom.js';
 import { icon } from '../core/icons.js';
-import { db } from '../core/store.js';
+import { db, loadAppointments, appointmentsLoaded } from '../core/store.js';
+import { LIVE } from '../config.js';
 import { now } from '../core/clock.js';
 import { date, dateY, dayKey, startOfDay, addDays, parseHHMM, atTime, time, weekday, weekdayLong, pct, num, dur, DAY } from '../core/format.js';
 import { capacityMins, medianReplyMins, waitingOnUs, lastAt } from '../core/select.js';
-import { avatar, stat, pill } from '../core/ui.js';
+import { avatar, stat, pill, empty } from '../core/ui.js';
 import { SOURCES, LABELS } from '../data/defs.js';
 import { growCharts } from '../core/anim.js';
 import { download, toCSV } from '../core/download.js';
@@ -47,13 +48,18 @@ const minsOf = (s) => {
 // The period is whole calendar weeks, Monday to Sunday, ending with this week so far.
 // Comparisons use the same stretch of time one period earlier, and only when the data reaches back that far.
 
+const period = (t) => {
+  const start = addDays(mondayOf(t), -(weeks - 1) * 7);
+  return { start, prevStart: addDays(start, -weeks * 7) };
+};
+
 function compute() {
   const t = now();
-  const start = addDays(mondayOf(t), -(weeks - 1) * 7);
+  const { start, prevStart } = period(t);
   const span = t - start;
-  const prevStart = addDays(start, -weeks * 7);
   const all = db().appointments;
-  const earliest = all.reduce((m, a) => Math.min(m, a.start), Infinity);
+  // Live: the browser holds only the visits this period needs, so the first visit ever comes from the server.
+  const earliest = LIVE ? (db().meta.firstVisitAt ?? Infinity) : all.reduce((m, a) => Math.min(m, a.start), Infinity);
   const past = all.filter((a) => a.start >= start && a.start < t && a.status !== 'cancelled');
   const prev = all.filter((a) => a.start >= prevStart && a.start < prevStart + span && a.status !== 'cancelled');
   const hasPrev = earliest <= prevStart + DAY && prev.length > 0;
@@ -540,6 +546,25 @@ export default {
     const R = (name) => root.querySelector(`[data-region="${name}"]`);
     let animate = true;
     let data = null;
+    // Live: the bootstrap holds only part of the visits; the period and the one before it are fetched first. After a failure
+    // there is no new try until the period is picked again, so it can't loop or repeat the toast.
+    let asked = 0;
+    let failed = false;
+    const span = () => ({ from: period(now()).prevStart, to: now() });
+    function loadPeriod() {
+      const w = weeks;
+      if (!LIVE || failed || asked === w || appointmentsLoaded(span())) return;
+      asked = w;
+      loadAppointments(span()).then(
+        () => asked === w && (asked = 0),
+        () => {
+          if (asked !== w) return;
+          failed = true;
+          toast("Couldn't load older visits. Try again.", { tone: 'warn' });
+          render();
+        },
+      );
+    }
     const range = () => `${date(data.start)} – ${dateY(data.t)}`;
 
     function header() {
@@ -608,6 +633,15 @@ export default {
     }
 
     function render() {
+      loadPeriod();
+      if (LIVE && !failed && !appointmentsLoaded(span())) {
+        // The first paint waits for the numbers; a changed period keeps the old screen until they arrive.
+        if (!data) {
+          setHeader({ title: 'Reports' });
+          setHTML(R('grid'), html`<div style="grid-column:1/-1">${empty('Loading visits…', '', 'chart')}</div>`);
+        }
+        return;
+      }
       data = compute();
       header();
       stats();
@@ -675,6 +709,8 @@ export default {
           const w = Number(el.dataset.w);
           if (w === weeks) return;
           weeks = w;
+          failed = false;
+          asked = 0;
           animate = true;
           render();
         },
@@ -704,6 +740,7 @@ export default {
     return {
       refresh: render,
       unmount() {
+        asked = 0; // a load still on its way says nothing once the page is gone
         off();
         ro.disconnect();
         cancelAnimationFrame(raf);

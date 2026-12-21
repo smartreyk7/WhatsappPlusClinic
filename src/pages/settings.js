@@ -2,7 +2,7 @@
 // Every field saves as soon as it changes; the section list says when the last change was kept.
 import { html, raw, esc, setHTML, onAll, keepInputs } from '../core/dom.js';
 import { icon } from '../core/icons.js';
-import { db, update, reset, exportJSON, checkBackup, replaceAll } from '../core/store.js';
+import { db, update, reset, exportJSON, checkBackup, replaceAll, loadAppointments } from '../core/store.js';
 import { now } from '../core/clock.js';
 import { dayKey, dayLabel, num, pct, plural, parseHHMM, atTime, startOfDay, addDays, time, weekday, phoneDigits, DAY, HOUR, MIN } from '../core/format.js';
 import { me, can, patient, clinician, openAt, nextOpening, weeklyOpenHours, autoRepliesFor, hoursFor, isOptOut } from '../core/select.js';
@@ -943,7 +943,7 @@ export default {
           <header class="card__head"><span class="card__icon">${icon('download', 16)}</span><h2 class="card__title grow">Export</h2></header>
           <div class="setting"><div class="setting__text"><div class="setting__title">Full backup</div><div class="setting__desc">Everything, settings included, as one JSON file you can restore later.</div></div><button type="button" class="btn" data-action="set-export">${icon('download', 15)} Download backup</button></div>
           <div class="setting"><div class="setting__text"><div class="setting__title">Patients</div><div class="setting__desc">${num(s.patients.length)} patients with contact details, tags and WhatsApp consent, for a spreadsheet.</div></div><button type="button" class="btn" data-action="set-export-patients">${icon('download', 15)} Export CSV</button></div>
-          <div class="setting"><div class="setting__text"><div class="setting__title">Appointments</div><div class="setting__desc">${num(s.appointments.length)} visits with clinician, status and reminder state, for a spreadsheet.</div></div><button type="button" class="btn" data-action="set-export-appts">${icon('download', 15)} Export CSV</button></div>
+          <div class="setting"><div class="setting__text"><div class="setting__title">Appointments</div><div class="setting__desc">${num(visits)} visits with clinician, status and reminder state, for a spreadsheet.</div></div><button type="button" class="btn" data-action="set-export-appts">${icon('download', 15)} Export CSV</button></div>
         </section>
         ${LIVE ? '' : html`<section class="card">
           <header class="card__head"><span class="card__icon">${icon('upload', 16)}</span><h2 class="card__title grow">Restore</h2></header>
@@ -956,9 +956,17 @@ export default {
         </section>`}`;
     }
 
-    function exportAppointments() {
-      const s = db();
-      const rows = [...s.appointments].sort((a, b) => a.start - b.start);
+    async function exportAppointments() {
+      const { meta } = db();
+      if (LIVE && meta.firstVisitAt != null) {
+        // The browser holds only a window of the visits: fetch the rest first, and export nothing rather than part of them.
+        try {
+          await loadAppointments({ from: meta.firstVisitAt, to: meta.lastVisitAt + 1 });
+        } catch {
+          return toast("Couldn't load older visits. Try again.", { tone: 'warn' });
+        }
+      }
+      const rows = [...db().appointments].sort((a, b) => a.start - b.start); // after the await: a refused save replaces the state
       const data = [
         ['Date', 'Time', 'Patient', 'Clinician', 'Type', 'Minutes', 'Status', 'Booked via', 'Reminder'],
         ...rows.map((a) => {

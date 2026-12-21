@@ -5,7 +5,8 @@
 import { gsap } from 'gsap';
 import { html, setHTML, onAll } from '../core/dom.js';
 import { icon } from '../core/icons.js';
-import { db } from '../core/store.js';
+import { db, loadAppointments, appointmentsLoaded } from '../core/store.js';
+import { LIVE } from '../config.js';
 import { now } from '../core/clock.js';
 import { reduced } from '../core/anim.js';
 import { time, date, longDay, shortDay, weekday, weekdayLong, dayKey, fromDayKey, atTime, startOfDay, addDays, sameDay, daysBetween, minutesOfDay, pct, plural, initials, MIN } from '../core/format.js';
@@ -165,6 +166,29 @@ export default {
     const range = () => (view === 'day' ? [day] : weekDays(day));
     const shown = () => db().clinicians.filter((c) => !hidden.has(c.id));
     const visits = (days) => days.flatMap((d) => apptsOn(d));
+
+    // Live: the bootstrap holds only part of the visits. The shown day (with the next working day, which a tile counts) or week
+    // is fetched once; after a failure there is no new try until the range changes, so it can't loop or repeat the toast.
+    let asked = '';
+    let failed = false;
+    const span = () => (view === 'day' ? { from: day, to: addDays(nextWorkingDay(day), 1) } : { from: mondayOf(day), to: addDays(mondayOf(day), 7) });
+    const waiting = () => LIVE && !failed && !appointmentsLoaded(span());
+    function loadShown() {
+      const p = span();
+      const key = `${p.from}-${p.to}`;
+      if (!LIVE || asked === key || appointmentsLoaded(p)) return;
+      asked = key;
+      failed = false;
+      loadAppointments(p).then(
+        () => asked === key && (asked = ''),
+        () => {
+          if (asked !== key) return;
+          failed = true;
+          toast("Couldn't load older visits. Try again.", { tone: 'warn' });
+          refresh();
+        },
+      );
+    }
 
     // ---- To rebook: patients who need a new time --------------------------------------
     function openRebook() {
@@ -480,6 +504,8 @@ export default {
       let content;
       if (!clins.length) {
         content = empty('No clinicians shown', 'Turn a clinician back on to see their visits.', 'users', html`<button type="button" class="btn btn--sm" data-action="sch-all">Show all clinicians</button>`);
+      } else if (waiting()) {
+        content = empty('Loading visits…', '', 'calendar');
       } else if (view === 'day' && !isOpen(day) && !apptsOn(day).some(live)) {
         const next = stepDay(day, 1);
         content = empty(`The clinic is closed on ${weekdayLong(day)}`, 'Nothing can be booked on this day.', 'calendar', html`<button type="button" class="btn btn--sm" data-action="sch-goto" data-d="${next}">Go to ${shortDay(next)}</button>`);
@@ -518,6 +544,7 @@ export default {
     }
 
     function render() {
+      loadShown();
       header();
       stats();
       heading();
@@ -872,6 +899,7 @@ export default {
         stale = true;
         return;
       }
+      loadShown(); // a refused save reloads the bootstrap, which forgets what was fetched
       header();
       stats();
       heading();
@@ -899,6 +927,7 @@ export default {
       refresh,
       unmount() {
         if (drag) stop();
+        asked = ''; // a load still on its way says nothing once the page is gone
         clearInterval(timer);
         off();
         root.removeEventListener('pointerdown', onDown);

@@ -1,7 +1,7 @@
 // Create/edit dialogs and the appointment drawer.
 import { html, setHTML } from '../core/dom.js';
 import { icon } from '../core/icons.js';
-import { db, update, subscribe, adoptRecord, settled } from '../core/store.js';
+import { db, update, subscribe, adoptRecord, settled, loadAppointments, appointmentsLoaded } from '../core/store.js';
 import { LIVE } from '../config.js';
 import { lockPatient } from '../core/api.js';
 import { holdPatientLock, lockBanner } from './edit-lock.js';
@@ -183,10 +183,36 @@ export function newAppointment(prefill = {}) {
     return out;
   }
 
+  // Live: the bootstrap holds only part of the visits, so a day outside it is fetched before its free times show.
+  // A day whose fetch failed shows what the browser has; the server's 409 stays the backstop.
+  const failed = new Set();
+  let asking = '';
+  const daySpan = (d) => ({ from: d, to: addDays(d, 1) });
+  function check(v) {
+    asking = v;
+    const done = (fail) => {
+      if (asking === v) asking = '';
+      if (fail) {
+        failed.add(v);
+        if (m.el.isConnected) toast("Couldn't load older visits. Try again.", { tone: 'warn' });
+      }
+      renderSlots();
+    };
+    loadAppointments(daySpan(fromDayKey(v))).then(() => done(false), () => done(true));
+  }
+
   function renderSlots() {
     const F = form.elements;
     const box = m.el.querySelector('[data-slot="slots"]');
     const hintEl = m.el.querySelector('[data-slot="slots-hint"]');
+    const wait = LIVE && !!F.date.value && !failed.has(F.date.value) && !appointmentsLoaded(daySpan(fromDayKey(F.date.value)));
+    m.el.querySelector('button[type="submit"]').disabled = wait; // no booking on free times that aren't known yet
+    if (wait) {
+      if (asking !== F.date.value) check(F.date.value);
+      setHTML(hintEl, '');
+      setHTML(box, html`<p class="muted small" style="grid-column:1/-1">Checking free times…</p>`);
+      return;
+    }
     if (!F.date.value) {
       F.time.value = ''; // don't keep a time that belongs to a date that is no longer chosen
       setHTML(hintEl, '');
@@ -207,7 +233,7 @@ export function newAppointment(prefill = {}) {
     setHTML(hintEl, slots ? (free.length ? `${free.length} free times` : 'Fully booked') : '');
     let nextDay = null;
     if (!free.length) {
-      for (let d = addDays(day, 1), i = 0; i < 21 && !nextDay; i++, d = addDays(d, 1)) if (slotsFor(d, clinicianId, dur)?.some((x) => x.free)) nextDay = d;
+      for (let d = addDays(day, 1), i = 0; i < 21 && !nextDay; i++, d = addDays(d, 1)) if (appointmentsLoaded(daySpan(d)) && slotsFor(d, clinicianId, dur)?.some((x) => x.free)) nextDay = d;
     }
     const jump = nextDay
       ? html`<button type="button" class="btn btn--sm btn--soft" data-action="appt-jump" data-d="${dayKey(nextDay)}">${icon('calendar', 14)} Next free day: ${shortDay(nextDay)}</button>`
