@@ -11,6 +11,7 @@ export const day = (ms) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 const ms = (d) => (d == null ? null : d.getTime());
+const DAY = 86400000;
 const CONV = {
   ts: [ts, ms],
   date: [day, ms], // pg reads a date as local midnight, as the demo stores it
@@ -144,6 +145,15 @@ export async function patientRecord(db, id) {
   return { ...fromRow(KINDS.patients.fields, row), notes: notes.map((r) => fromRow(KINDS.notes.fields, r)) };
 }
 
+// The visits bootstrap sends ($1 and $2 are the window): those inside it, and per patient the latest done one before it
+// and the earliest open one after it, so a patient's last and next visit can still be shown. One row per id, so no duplicates.
+const SENT = `(start_at >= $1 AND start_at < $2
+  OR id IN (SELECT DISTINCT ON (patient_id) id FROM appointments WHERE status = 'done' AND start_at < $1 ORDER BY patient_id, start_at DESC, id DESC)
+  OR id IN (SELECT DISTINCT ON (patient_id) id FROM appointments WHERE status IN ('booked', 'confirmed', 'arrived') AND start_at >= $2 ORDER BY patient_id, start_at, id))`;
+// From the start of the day 60 days ago to the end of the day 90 days ahead, on the clinic's own clock (a day is not always 24 hours).
+const WINDOW = `(date_trunc('day', now() AT TIME ZONE timezone) - interval '60 days') AT TIME ZONE timezone AS win_from,
+  (date_trunc('day', now() AT TIME ZONE timezone) + interval '91 days') AT TIME ZONE timezone AS win_to`;
+
 /** Everything the screens need, in the demo's shape. Runs inside inClinic. */
 export async function bootstrap(db, clinicId, userId) {
   const one = async (sql, params) => (await db.query(sql, params)).rows[0];
@@ -152,7 +162,7 @@ export async function bootstrap(db, clinicId, userId) {
     const { rows } = await db.query(`SELECT * FROM ${s.table} ORDER BY ${s.order}${s.limit ? ` LIMIT ${s.limit}` : ''}`);
     return rows;
   };
-  const clinic = await one('SELECT * FROM clinics WHERE id = $1', [clinicId]);
+  const clinic = await one(`SELECT *, ${WINDOW} FROM clinics WHERE id = $1`, [clinicId]);
   const wa = (await one('SELECT * FROM whatsapp_accounts')) || {};
   const grouped = async (k, parentCol) => {
     const map = new Map();
@@ -170,6 +180,18 @@ export async function bootstrap(db, clinicId, userId) {
        (SELECT c.id FROM clinicians c WHERE c.user_id = u.id LIMIT 1) AS clinician_id
      FROM memberships m JOIN users u ON u.id = m.user_id ORDER BY u.name`,
   )).rows.map((r) => ({ id: r.id, name: r.name, role: r.job_title, access: r.access, email: r.email, status: r.status, clinicianId: r.clinician_id }));
+  const win = [clinic.win_from, clinic.win_to];
+  const visits = (await db.query(`SELECT * FROM appointments WHERE ${SENT} ORDER BY start_at, id`, win)).rows;
+  const behind = (await db.query(`SELECT patient_id, count(*)::int AS n FROM appointments WHERE status = 'done' AND NOT ${SENT} GROUP BY patient_id`, win)).rows;
+  // The same states the Campaigns numbers count (REMINDER_READ and REMINDER_REPLIED in src/core/select.js).
+  const reminders = await one(
+    `SELECT count(*)::int AS sent,
+       count(*) FILTER (WHERE reminder_state IN ('read', 'confirmed', 'reschedule'))::int AS read,
+       count(*) FILTER (WHERE reminder_state IN ('confirmed', 'reschedule'))::int AS replied
+     FROM appointments WHERE start_at < $1 AND (reminder_sent_at IS NOT NULL OR reminder_state IS NOT NULL) AND reminder_state IS DISTINCT FROM 'failed'`,
+    [clinic.win_from],
+  );
+  const span = await one('SELECT min(start_at) AS first, max(start_at) AS last, count(*)::int AS n FROM appointments');
   const { privacy, ...settings } = clinic.settings;
   return {
     v: 1,
@@ -183,15 +205,32 @@ export async function bootstrap(db, clinicId, userId) {
     team,
     clinicians: await list('clinicians'),
     patients: (await list('patients')).map((p) => ({ ...p, notes: notes.get(p.id) || [] })),
-    // shortcut: every appointment is sent; switch to a -30/+90 day window with server reports before a clinic has years of visits (B3b).
-    appointments: await list('appointments'),
+    appointments: visits.map((r) => fromRow(KINDS.appointments.fields, r)),
     conversations: (await list('conversations')).map((c) => ({ ...c, messages: messages.get(c.id) || [] })),
     templates: await list('templates'),
     broadcasts: await list('broadcasts'),
     notifications: await list('notifications'),
     activity: await list('activity'),
-    meta: { userId },
+    meta: {
+      userId,
+      window: { from: ms(clinic.win_from), to: ms(clinic.win_to) },
+      pastVisits: Object.fromEntries(behind.map((r) => [r.patient_id, r.n])),
+      remindersBefore: reminders,
+      firstVisitAt: ms(span.first),
+      lastVisitAt: ms(span.last),
+      appointmentCount: span.n,
+    },
   };
+}
+
+/** One patient's visits, or those starting from `from` up to (not including) `to` (ms), in the demo's shape. Runs inside inClinic. */
+export async function findAppointments(db, { from, to, patient }) {
+  const [lo, hi] = [Number(from), Number(to)];
+  if (!patient && !(hi - lo > 0 && hi - lo <= 400 * DAY)) throw new Refused(400, 'Ask for at most 400 days at a time.');
+  const { rows } = patient
+    ? await db.query('SELECT * FROM appointments WHERE patient_id = $1 ORDER BY start_at, id', [patient])
+    : await db.query('SELECT * FROM appointments WHERE start_at >= $1 AND start_at < $2 ORDER BY start_at, id', [new Date(lo), new Date(hi)]);
+  return { appointments: rows.map((r) => fromRow(KINDS.appointments.fields, r)) };
 }
 
 const isList = (v) => Array.isArray(v) && v.every((x) => x && typeof x === 'object' && typeof x.id === 'string');

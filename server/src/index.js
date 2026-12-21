@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { connect, inClinic } from './db.js';
 import { migrate } from './migrate.js';
 import { authRoutes, audit } from './auth.js';
-import { bootstrap, applyChanges, Refused } from './data.js';
+import { bootstrap, findAppointments, applyChanges, Refused } from './data.js';
 import { lockRoutes, assertLocks } from './locks.js';
 
 /** The HTTP app. The pool is passed in so the self-check can use its own database. */
@@ -32,6 +32,8 @@ export function buildApp(pool) {
       const { clinicId, userId } = req.session;
       return inClinic(pool, clinicId, (db) => bootstrap(db, clinicId, userId));
     });
+    // Visits older or newer than bootstrap's window: ?from=<ms>&to=<ms> (at most 400 days) or ?patient=<id>.
+    api.get('/api/v1/appointments', { preHandler: signedIn }, async (req) => inClinic(pool, req.session.clinicId, (db) => findAppointments(db, req.query)));
     api.post('/api/v1/sync', { preHandler: signedIn, bodyLimit: 10 * 1024 * 1024 }, async (req) => {
       const { clinicId, userId } = req.session;
       await inClinic(pool, clinicId, async (db) => {

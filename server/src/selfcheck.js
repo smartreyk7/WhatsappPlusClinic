@@ -1,10 +1,10 @@
 // Self-check for B2, B4 and B3c: empties the TEST database, migrates it, imports a demo backup twice
-// and checks counts, clinic separation, sign-in, roles, saving, booking rules and the health endpoint.
+// and checks counts, clinic separation, sign-in, roles, saving, booking rules, the data window and the health endpoint.
 // Never touches DATABASE_URL.
 // Usage: npm run check -- [backup.json]   (default: ../.runtime/demo-backup.json)
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { connect, inClinic } from './db.js';
 import { migrate } from './migrate.js';
 import { importBackup, regionOf } from './import.js';
@@ -135,14 +135,17 @@ try {
     const res = await A.get('/api/v1/bootstrap');
     assert.equal(res.statusCode, 200);
     state = res.json();
-    for (const k of ['patients', 'appointments', 'conversations', 'templates', 'broadcasts', 'team', 'clinicians']) assert.equal(state[k].length, backup[k].length, k);
+    for (const k of ['patients', 'conversations', 'templates', 'broadcasts', 'team', 'clinicians']) assert.equal(state[k].length, backup[k].length, k);
+    const inWindow = (x) => x.start >= state.meta.window.from && x.start < state.meta.window.to;
+    assert.equal(state.meta.appointmentCount, backup.appointments.length, 'every visit is counted');
+    assert.ok(backup.appointments.filter(inWindow).every((x) => state.appointments.some((y) => y.start === x.start && y.type === x.type && y.dur === x.dur)), 'every visit in the window is sent');
     const keys = (o) => Object.keys(o).sort().join();
     const p0 = backup.patients.find((p) => p.notes?.length);
     const p1 = state.patients.find((p) => p.first === p0.first && p.last === p0.last && p.phone === p0.phone);
     assert.equal(keys(p1), keys(p0), 'a patient has the same fields');
     assert.equal(p1.dob, p0.dob, 'birthday');
     assert.equal(p1.notes.length, p0.notes.length, 'notes');
-    const a0 = backup.appointments.find((x) => x.reminder);
+    const a0 = backup.appointments.find((x) => x.reminder && inWindow(x));
     const a1 = state.appointments.find((x) => x.start === a0.start && x.type === a0.type && x.dur === a0.dur && x.status === a0.status);
     assert.deepEqual(a1.reminder, a0.reminder, 'reminder');
     assert.equal(state.conversations.reduce((n, c) => n + c.messages.length, 0), a.counts.messages, 'messages');
@@ -158,7 +161,9 @@ try {
     assert.equal(res.statusCode, 200, res.body);
     const next = (await M.get('/api/v1/bootstrap')).json();
     assert.equal(next.patients.find((x) => x.id === p.id).consent, 'opted_out');
-    assert.ok(next.appointments.some((x) => x.id === added.id) && !next.appointments.some((x) => x.id === gone.id), 'added and removed');
+    // The new visit is beyond the window, so it is read back by patient.
+    const theirs = (await M.get(`/api/v1/appointments?patient=${added.patientId}`)).json().appointments;
+    assert.ok(theirs.some((x) => x.id === added.id) && !theirs.some((x) => x.id === gone.id), 'added and removed');
     const ev = (await inClinic(pool, a.clinicId, (db) => db.query("SELECT by_user FROM consent_events WHERE patient_id = $1 AND source = 'staff'", [p.id]))).rows;
     assert.equal(ev.length, 1, 'one consent event');
     assert.ok((await pool.query("SELECT 1 FROM audit_log WHERE action = 'save' AND user_id = $1", [ev[0].by_user])).rowCount, 'the save is audited');
@@ -393,6 +398,103 @@ try {
     const kept = await inClinic(pool, a.clinicId, async (db) => (await db.query('SELECT start_at, dur_mins, clinician_id FROM appointments WHERE id = $1', [mover.id])).rows[0]);
     assert.deepEqual([kept.start_at.getTime(), kept.dur_mins, kept.clinician_id], [mover.start, 30, doc.id], 'a refused change saves nothing');
     assert.equal((await patchVisit(mover.id, { start: mon + clock(15, 30), dur: 20 })).statusCode, 200, 'a move inside the hours is saved');
+  });
+
+  // ---- The data window (B3c) ----
+  // Two years of visits for a new patient with a new clinician (no overlaps), from 600 days back to 200 days ahead, one a day at 10:00 clinic time.
+  const today = Math.floor((Date.now() + IST) / DAY) * DAY - IST;
+  const hist = await inClinic(pool, a.clinicId, async (db) => {
+    const c = (await db.query("INSERT INTO clinicians (clinic_id, name, short_name, color, days) VALUES ($1, 'Dr History', 'Hist', 1, '{1,2,3,4,5}') RETURNING id", [a.clinicId])).rows[0].id;
+    const p = (await db.query("INSERT INTO patients (clinic_id, first_name, last_name, phone, consent) VALUES ($1, 'Hester', 'Historian', '+91 90000 00001', 'opted_in') RETURNING id", [a.clinicId])).rows[0].id;
+    await db.query(
+      `INSERT INTO appointments (clinic_id, patient_id, clinician_id, start_at, dur_mins, type, status, reminder_sent_at, reminder_state)
+       SELECT $1, $2, $3, $4::timestamptz + n * interval '1 day', 30, 'Consultation',
+         CASE WHEN n > 0 THEN 'booked' WHEN n % 2 = 0 THEN 'done' ELSE 'no_show' END,
+         CASE WHEN n % 3 = 0 THEN $4::timestamptz + n * interval '1 day' - interval '1 day' END,
+         CASE WHEN n % 3 = 0 THEN (ARRAY['delivered', 'read', 'confirmed', 'reschedule', 'failed'])[1 + (abs(n) / 3) % 5] END
+       FROM generate_series(-600, 200) AS n`,
+      [a.clinicId, p, c, new Date(today + clock(10))],
+    );
+    return { patient: p, clinician: c };
+  });
+  const everyVisit = () => inClinic(pool, a.clinicId, async (db) => (await db.query('SELECT id, patient_id, start_at, status, reminder_sent_at, reminder_state FROM appointments')).rows.map((r) => ({ ...r, start: r.start_at.getTime() })));
+  let win;
+
+  await check('bootstrap sends only the window', async () => {
+    const s = (await A.get('/api/v1/bootstrap')).json();
+    win = s.meta.window;
+    assert.deepEqual(win, { from: today - 60 * DAY, to: today + 91 * DAY }, 'from the start of the day 60 days ago to the end of the day 90 days ahead, clinic time');
+    // What it should send, worked out from every row: the window, and per patient the latest done visit before it and the earliest open one after it.
+    const rows = await everyVisit();
+    const open = new Set(['booked', 'confirmed', 'arrived']);
+    const before = new Map();
+    const after = new Map();
+    const sent = new Set();
+    for (const r of rows) {
+      if (r.start >= win.from && r.start < win.to) sent.add(r.id);
+      else if (r.start < win.from && r.status === 'done' && (!before.has(r.patient_id) || r.start > before.get(r.patient_id).start)) before.set(r.patient_id, r);
+      else if (r.start >= win.to && open.has(r.status) && (!after.has(r.patient_id) || r.start < after.get(r.patient_id).start)) after.set(r.patient_id, r);
+    }
+    for (const r of [...before.values(), ...after.values()]) sent.add(r.id);
+    const ids = s.appointments.map((x) => x.id);
+    assert.equal(new Set(ids).size, ids.length, 'no visit twice');
+    assert.deepEqual([...ids].sort(), [...sent].sort(), 'the window and nothing else');
+    const mine = s.appointments.filter((x) => x.patientId === hist.patient);
+    const outside = mine.filter((x) => x.start < win.from || x.start >= win.to);
+    assert.deepEqual(outside.map((x) => [x.status, x.start]), [['done', today - 62 * DAY + clock(10)], ['booked', today + 91 * DAY + clock(10)]], 'one done before, one open after');
+    // Done visits left behind, per patient, and the totals the screens can't count.
+    const behind = {};
+    for (const r of rows) if (r.status === 'done' && !sent.has(r.id)) behind[r.patient_id] = (behind[r.patient_id] || 0) + 1;
+    assert.deepEqual(s.meta.pastVisits, behind, 'done visits not sent, only where there are some');
+    assert.equal(s.meta.pastVisits[hist.patient], 600 / 2 - 60 / 2 - 1, 'the done visits before the window, less the one sent');
+    const gone = rows.filter((r) => r.start < win.from && (r.reminder_sent_at || r.reminder_state) && r.reminder_state !== 'failed');
+    assert.deepEqual(s.meta.remindersBefore, {
+      sent: gone.length,
+      read: gone.filter((r) => ['read', 'confirmed', 'reschedule'].includes(r.reminder_state)).length,
+      replied: gone.filter((r) => ['confirmed', 'reschedule'].includes(r.reminder_state)).length,
+    });
+    assert.ok(s.meta.remindersBefore.sent > 100, 'the synthetic reminders count');
+    const starts = rows.map((r) => r.start);
+    assert.equal(s.meta.firstVisitAt, Math.min(...starts));
+    assert.equal(s.meta.lastVisitAt, Math.max(...starts));
+    assert.equal(s.meta.appointmentCount, rows.length);
+    assert.equal(s.patients.some((p) => 'pastVisits' in p), false, 'kept out of the patients, so it is never saved back');
+  });
+
+  await check('older visits load by range and by patient', async () => {
+    const idsOf = (res) => res.json().appointments.map((x) => x.id).sort();
+    const sqlIds = (clinicId, where, params) => inClinic(pool, clinicId, async (db) => (await db.query(`SELECT id FROM appointments WHERE ${where}`, params)).rows.map((r) => r.id).sort());
+    const range = (from, to) => `/api/v1/appointments?from=${from}&to=${to}`;
+    const [from, to] = [win.from - 300 * DAY, win.from];
+    const res = await A.get(range(from, to));
+    assert.equal(res.statusCode, 200, res.body);
+    assert.deepEqual(idsOf(res), await sqlIds(a.clinicId, 'start_at >= $1 AND start_at < $2', [new Date(from), new Date(to)]), 'the rows of that range');
+    const starts = res.json().appointments.map((x) => x.start);
+    assert.deepEqual(starts, [...starts].sort((x, y) => x - y), 'oldest first');
+    const sample = (await A.get(range(win.from, win.from + 400 * DAY))).json().appointments.find((x) => x.reminder);
+    assert.deepEqual((await A.get('/api/v1/bootstrap')).json().appointments.find((x) => x.id === sample.id), sample, 'the same shape as bootstrap');
+
+    const mine = await A.get(`/api/v1/appointments?patient=${hist.patient}`);
+    assert.equal(mine.statusCode, 200, mine.body);
+    assert.deepEqual(idsOf(mine), await sqlIds(a.clinicId, 'patient_id = $1', [hist.patient]), "all of that patient's rows");
+    assert.equal(idsOf(mine).length, 801);
+
+    assert.equal((await app.inject(range(from, to))).statusCode, 401, 'signed-in only');
+    const refused = await A.get(range(from, from + 401 * DAY));
+    assert.equal(refused.statusCode, 400);
+    assert.equal(refused.json().message, 'Ask for at most 400 days at a time.');
+    assert.equal((await A.get(range(from, from + 400 * DAY))).statusCode, 200, '400 days is allowed');
+    assert.equal((await A.get(range(to, from))).statusCode, 400, 'backwards');
+    assert.equal((await A.get('/api/v1/appointments')).statusCode, 400, 'no range');
+
+    // Clinic B signs in as the same admin: a session of its own.
+    const token = randomUUID();
+    await pool.query("INSERT INTO sessions (token_hash, user_id, clinic_id, expires_at) VALUES ($1, $2, $3, now() + interval '1 day')", [createHash('sha256').update(token).digest('hex'), state.meta.userId, b.clinicId]);
+    const B = as(`wpp_session=${token}`);
+    assert.equal((await B.get('/api/v1/bootstrap')).json().patients.length, backup.patients.length, 'this session is clinic B');
+    assert.deepEqual((await B.get(`/api/v1/appointments?patient=${hist.patient}`)).json().appointments, [], "clinic A's patient is not there");
+    assert.deepEqual(idsOf(await B.get(range(from, to))), await sqlIds(b.clinicId, 'start_at >= $1 AND start_at < $2', [new Date(from), new Date(to)]), "clinic B's own rows only");
+    assert.equal((await B.get(range(win.from, win.from + 400 * DAY))).json().appointments.some((x) => x.patientId === hist.patient), false, "none of clinic A's rows");
   });
   await app.close();
 
