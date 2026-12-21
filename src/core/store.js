@@ -15,6 +15,7 @@ let saveTimer = 0;
 let saveFailed = false;
 let saved = null; // live: the records as the server last stored them
 let pushing = Promise.resolve();
+let saves = 0; // live: saves the server accepted so far
 let loaded = null; // live: the visits fetched beyond the bootstrap; starts over with every bootstrap
 const subs = new Set();
 
@@ -107,10 +108,13 @@ export async function loadAppointments(params) {
   await settled(); // a refused save reloads the bootstrap, which empties `loaded`: look only after it
   if (appointmentsLoaded(params)) return;
   const mem = loaded;
+  const done = saves;
   const chunks = ([a, b]) => Array.from({ length: Math.ceil((b - a) / MAX_RANGE) }, (_, i) => ({ from: a + i * MAX_RANGE, to: Math.min(b, a + (i + 1) * MAX_RANGE) }));
   const asks = params.patient ? [{ patient: params.patient }] : gaps(params.from, params.to).flatMap(chunks);
   const rows = (await Promise.all(asks.map(fetchAppointments))).flatMap((r) => r.appointments);
-  if (mem !== loaded) return loadAppointments(params); // the bootstrap was reloaded meanwhile: these rows may be older than it
+  // A save that ran meanwhile makes these rows older than the screen, and would drop what they add to `saved`: ask again.
+  await settled();
+  if (mem !== loaded || done !== saves) return loadAppointments(params); // or the bootstrap was reloaded
   const at = new Map(state.appointments.map((a, i) => [a.id, i]));
   for (const rec of rows) {
     const i = at.get(rec.id);
@@ -148,6 +152,7 @@ function push() {
     try {
       await saveChanges(body);
       saved = next;
+      saves++;
     } catch (e) {
       try {
         initLive(await loadAll());
