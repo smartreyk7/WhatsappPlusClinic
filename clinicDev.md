@@ -4,7 +4,7 @@ This file is the source of truth for building the app: what it is, where it stan
 built, how every change is made and checked, and what comes next. The `/clinicdev` command
 reads it before each task and writes progress back into it, so keep it current.
 
-Last updated 2026-12-13, after B3b (shared patient editing; B2–B4 and B3b not yet committed; B3c next).
+Last updated 2026-12-21, after B3c (server booking rules and a data window, on the local `b3c` branch; B4b next).
 
 ## Contents
 
@@ -865,7 +865,7 @@ Incoming WhatsApp messages reach the local server through a `cloudflared` tunnel
     banner; a failed heartbeat forgets recent typing; a hand-made API save of a whole patient
     skips the lock; a patient deleted while its form is open retries quietly (no delete exists
     yet); idle time rounds up to a second early.
-- [ ] **B3c** Server-side booking rules and a data window · L
+- [x] **B3c** Server-side booking rules and a data window · L
   - Why: the server checks roles, types and database rules but not the screens' own rules,
     and bootstrap sends every appointment ever.
   - Do: move the rules in `ops.js` to the server (ADR §5 endpoints: double booking, opening
@@ -874,6 +874,32 @@ Incoming WhatsApp messages reach the local server through a `cloudflared` tunnel
   - Done when: a double booking sent straight to the API is refused; bootstrap size no longer
     grows with years of visits; Reports match the demo's numbers.
   - Needs: B3b. Must be done before staff share the live app.
+  - Done: 2026-12-21 · The database refuses double bookings, checked at commit so one save
+    may free a slot and fill it. `/sync` refuses new or moved visits outside opening hours,
+    on a clinician's day off or over lunch, in the clinic's time zone. Status-only changes
+    are never blocked. Bootstrap sends −60/+90 days (60, because the Today trend compares
+    30 days with the 30 before) plus each patient's last and next visit and totals in
+    `meta`. `GET /appointments?from=&to=|?patient=` loads older visits for the patient page,
+    schedule, booking form, Reports and the export. Reports keep their browser sums, so
+    there is no `GET /reports`. Consent and the 24-hour window moved to B5. Design and plan:
+    `docs/superpowers/specs/2026-12-21-server-booking-rules-design.md` and
+    `docs/superpowers/plans/2026-12-21-server-booking-rules.md`. Follow-ups in B3d.
+- [ ] **B3d** Follow-ups from the B3c reviews · S
+  - Why: small findings the B3c reviews set aside; none blocks sharing the live app.
+  - Do:
+    - validate `clinic.timezone` against `pg_timezone_names` (a bad zone stops bootstrap
+      for the whole clinic);
+    - refuse a non-numeric `start` in `/sync`;
+    - map `40P01` (two same-slot inserts at once) to the 409;
+    - put `push()` wholly inside its `try`;
+    - stop a double-click on Export starting two exports;
+    - fix the inbox count when another user adds a done visit inside the window;
+    - the schedule's stat tiles and the patient page's timeline say they're partial
+      while loading or after a failed load;
+    - the "bad or foreign changes" self-check asserts its message.
+    - Reports' CSV export guards against `data = null` after a failed period load.
+  - Done when: each has a check, and the self-check and browser checks pass.
+  - Needs: B3c.
 - [x] **B4** Staff sign-in and server-side roles · L
   - Do:
     - Sign-in following D8.
@@ -1052,6 +1078,18 @@ The owner decides these; tasks that need one wait until it is marked `[x]` with 
 ## 12. Progress log
 
 Newest first. One line per task or session: date, task, what changed, files, commit.
+
+- 2026-12-21 · B3c · Server booking rules and a data window: an exclusion constraint
+  refuses double bookings, `/sync` checks opening hours in clinic time, bootstrap sends a
+  −60/+90 day window, and older visits load on demand on every screen that needs them. The
+  local clinic's time zone was set to Asia/Kolkata (test data). Files:
+  `server/migrations/004_booking_rules.sql`, `server/src/booking.js`, `server/src/data.js`,
+  `server/src/index.js`, `server/src/selfcheck.js`, `src/core/api.js`, `src/core/store.js`,
+  `src/core/select.js`, `src/pages/patient.js`, `src/pages/inbox.js`, `src/pages/settings.js`,
+  `src/pages/schedule.js`, `src/pages/reports.js`, `src/ui/forms.js`, `docs/adr-001-backend.md`,
+  the design and plan in `docs/superpowers/`. Commits `83c728e`..`0c76e80` on branch `b3c`.
+- 2026-12-21 · Ship · B2, B4, B3 and B3b committed as `3b2fa19` (code) and `0b7b27c` (plan),
+  pushed with `a082e5a` to main.
 
 - 2026-12-13 · B3b · Shared patient editing: field-level saves, the Edit patient lock with
   take-over, new live patients get UUIDs; B3c added. Files: `server/migrations/003_edit_locks.sql`,
