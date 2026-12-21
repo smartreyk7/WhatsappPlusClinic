@@ -346,6 +346,20 @@ try {
     assert.deepEqual(codes, [200, 409]);
   });
 
+  await check('one save may free a slot and fill it', async () => {
+    const [a1, a2] = [visit(mon + clock(10, 30)), visit(mon + clock(11, 30))];
+    assert.equal((await A.sync({ upsert: { appointments: [a1, a2] } })).statusCode, 200);
+    const into = visit(a1.start); // takes the slot a1 leaves
+    const cancelled = await A.sync({ upsert: { appointments: [into] }, patch: { appointments: [{ id: a1.id, status: 'cancelled' }] } });
+    assert.equal(cancelled.statusCode, 200, 'cancel and rebook in one save');
+    const moved = await A.sync({ patch: { appointments: [{ id: into.id, start: a2.start }, { id: a2.id, start: mon + clock(13, 30) }] } });
+    assert.equal(moved.statusCode, 200, 'move one out and another in, in one save');
+    const rows = await inClinic(pool, a.clinicId, (db) => db.query('SELECT id, start_at, status FROM appointments WHERE id = ANY($1::uuid[])', [[a1.id, a2.id, into.id]]));
+    const got = Object.fromEntries(rows.rows.map((r) => [r.id, [r.start_at.getTime(), r.status]]));
+    assert.deepEqual(got, { [a1.id]: [a1.start, 'cancelled'], [into.id]: [a2.start, 'booked'], [a2.id]: [mon + clock(13, 30), 'booked'] });
+    assert.equal((await book(visit(a2.start))).statusCode, 409, 'a real overlap is still refused at the end of the save');
+  });
+
   await check('bringing back a cancelled visit into a taken slot is refused', async () => {
     const was = visit(mon + clock(14));
     assert.equal((await book(was)).statusCode, 200);
