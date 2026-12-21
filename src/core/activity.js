@@ -3,10 +3,11 @@
 // text holds "{p}" where the patient's (or item's) name goes, so the name can be emphasised.
 
 import { now as clockNow } from './clock.js';
+import { LIVE } from '../config.js';
 
 const MAX = 150;
 let seq = 0;
-const newId = () => `ac${Date.now().toString(36)}${(seq++).toString(36)}`;
+const newId = () => (LIVE ? crypto.randomUUID() : `ac${Date.now().toString(36)}${(seq++).toString(36)}`);
 
 /** Add an entry inside an update() mutation. Returns its id so an undo can remove it. */
 export function logActivity(s, { ico, text, p = '', href = '', by = s.meta.userId, at = clockNow() }) {

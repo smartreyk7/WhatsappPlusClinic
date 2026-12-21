@@ -4,6 +4,7 @@ import { now } from './clock.js';
 import { patient, clinician, conversationFor, nextVisit, apptsOn, audience, OPEN_STATUSES, autoRepliesFor, isOptOut } from './select.js';
 import { longDay, shortDay, time, slug, plural, MIN } from './format.js';
 import { logActivity, dropActivity } from './activity.js';
+import { LIVE } from '../config.js';
 
 const pname = (s, pid) => {
   const p = find(s.patients, pid);
@@ -18,7 +19,8 @@ const STATUS_LOG = {
 };
 
 let counter = 0;
-export const uid = (prefix) => `${prefix}${Date.now().toString(36)}${(counter++).toString(36)}`;
+// Live: the server's ids are UUIDs.
+export const uid = (prefix) => (LIVE ? crypto.randomUUID() : `${prefix}${Date.now().toString(36)}${(counter++).toString(36)}`);
 
 const find = (list, id) => list.find((x) => x.id === id);
 const newConversation = (s, pid, assigneeId = null) => {
@@ -53,7 +55,9 @@ let readHook = null;
 export const onMessageRead = (fn) => {
   readHook = fn;
 };
+// Live mode never simulates: delivery, Meta's review and broadcast sending come from WhatsApp (B5–B8).
 function simulateDelivery(convId, msgId) {
+  if (LIVE) return;
   setTimeout(() => queueTick(convId, msgId, 'delivered'), 700 + Math.random() * 900);
   const readAt = 3200 + Math.random() * 5000;
   setTimeout(() => queueTick(convId, msgId, 'read'), readAt);
@@ -63,6 +67,8 @@ function simulateDelivery(convId, msgId) {
 /** Why nothing can be sent on WhatsApp right now, or null when sending is allowed. */
 export function sendBlock(kind = 'message') {
   const s = db();
+  // Live mode only stores data for now: nothing may look sent until real sending exists.
+  if (LIVE) return 'Sending on WhatsApp is not connected yet in the live app (task B5).';
   if (!s.whatsapp.connected) return 'WhatsApp is disconnected. Connect a number in Settings first.';
   if (kind === 'reminder' && !s.reminders.enabled) return 'Reminders are turned off in Settings.';
   return null;
@@ -248,6 +254,7 @@ export function resubmitTemplate(id, data) {
 
 /** Simulated review by Meta: a pending template is approved a few seconds later. */
 function reviewLater(id) {
+  if (LIVE) return;
   setTimeout(() => {
     update((s) => {
       const t = find(s.templates, id);
@@ -418,6 +425,7 @@ function flushReminders() {
 
 // Simulated outcome of one reminder: what the patient ends up doing with it.
 function playReminder(id, final) {
+  if (LIVE) return;
   const steps = final === 'failed' ? ['failed'] : ['delivered', ...(final === 'delivered' ? [] : ['read']), ...(final === 'confirmed' || final === 'reschedule' ? [final] : [])];
   let at = 500;
   for (const st of steps) {
@@ -514,7 +522,7 @@ export function sendReminderFor(apptId) {
     if (x) x.reminder = { sentAt: now(), state: 'sent' };
   });
   let at = 400;
-  for (const step of ['delivered', 'read', ...(Math.random() < 0.7 ? ['confirmed'] : [])]) {
+  if (!LIVE) for (const step of ['delivered', 'read', ...(Math.random() < 0.7 ? ['confirmed'] : [])]) {
     at += 900 + Math.random() * 2200;
     setTimeout(() => queueReminder(apptId, step), at);
   }
@@ -606,7 +614,7 @@ export function sendBroadcast(id) {
 // Delivery runs in steps so the card shows progress; replies and bookings then trickle in.
 const deliveries = new Map();
 export function resumeDelivery(id) {
-  if (deliveries.has(id)) return;
+  if (LIVE || deliveries.has(id)) return;
   const tick = () => {
     const x = find(db().broadcasts, id);
     if (!x || x.status !== 'sending') return deliveries.delete(id);
@@ -662,10 +670,11 @@ export function savePatient(data, id = null) {
     });
     return id;
   }
+  // Demo ids read like names; the live server needs a UUID.
   const base = slug(`${data.first}-${data.last}`) || 'patient';
   const taken = new Set(db().patients.map((p) => p.id));
-  let nid = base;
-  for (let i = 2; taken.has(nid); i++) nid = `${base}-${i}`;
+  let nid = LIVE ? uid('p') : base;
+  for (let i = 2; !LIVE && taken.has(nid); i++) nid = `${base}-${i}`;
   update((s) => {
     s.patients.unshift({ id: nid, notes: [], allergies: [], conditions: [], lastCheckup: null, createdAt: now(), consentAt: data.consent === 'opted_in' ? now() : null, ...data });
     logActivity(s, { ico: 'userPlus', text: 'registered {p} as a new patient', p: `${data.first} ${data.last}`, href: `#/patients/${nid}` });

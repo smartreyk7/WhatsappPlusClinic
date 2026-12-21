@@ -1,7 +1,10 @@
 // Create/edit dialogs and the appointment drawer.
 import { html, setHTML } from '../core/dom.js';
 import { icon } from '../core/icons.js';
-import { db, update, subscribe } from '../core/store.js';
+import { db, update, subscribe, adoptRecord, settled } from '../core/store.js';
+import { LIVE } from '../config.js';
+import { lockPatient } from '../core/api.js';
+import { holdPatientLock, lockBanner } from './edit-lock.js';
 import { now } from '../core/clock.js';
 import { time, shortDay, dayKey, fromDayKey, hhmm, parseHHMM, atTime, startOfDay, addDays, sameDay, rel, age, phoneDigits, MIN } from '../core/format.js';
 import { patient, clinician, fullName, hoursFor, nextFree, audience, OPEN_STATUSES } from '../core/select.js';
@@ -268,13 +271,30 @@ export function newAppointment(prefill = {}) {
 }
 
 // ---- Patient ------------------------------------------------------------------------
-export function newPatient(editId = null) {
+let openingEdit = false; // a double click on Edit opens one dialog
+export async function newPatient(editId = null) {
+  // Live: editing needs the patient's lock. Someone else has it: show the form read-only, saying who.
+  let blocked = null;
+  if (LIVE && editId) {
+    if (openingEdit) return;
+    openingEdit = true;
+    try {
+      await settled(); // a change made a moment ago reaches the server before we read the patient back
+      adoptRecord('patients', (await lockPatient(editId)).patient); // start from the saved values
+    } catch (e) {
+      if (e.status !== 409) return toast(e.message, { tone: 'warn' });
+      blocked = e.body;
+    } finally {
+      openingEdit = false;
+    }
+  }
   const p = editId ? patient(editId) : null;
   const s = db();
   const field = (name, label, input, full = false) =>
     html`<div class="field${full ? ' full' : ''}"><label class="field__label" for="pt-${name}">${label}</label>${input}</div>`;
   const body = html`<form class="form" id="patient-form" data-submit="patient-save" novalidate>
-    <div class="form-grid">
+    ${LIVE ? html`<div data-slot="lock">${blocked ? lockBanner(blocked) : ''}</div>` : ''}
+    <fieldset class="set-fieldset" ${blocked ? 'disabled' : ''}><div class="form-grid">
       ${field('first', 'First name', html`<input class="input" id="pt-first" name="first" value="${p?.first || ''}" autocomplete="off" required />`)}
       ${field('last', 'Last name', html`<input class="input" id="pt-last" name="last" value="${p?.last || ''}" autocomplete="off" required />`)}
       ${field('phone', 'WhatsApp number', html`<input class="input" id="pt-phone" name="phone" type="tel" value="${p?.phone || ''}" placeholder="+1 (503) 555-0100" required />`)}
@@ -297,18 +317,29 @@ export function newPatient(editId = null) {
       <div class="field full"><span class="field__label">Tags</span><div class="chips">${Object.entries(TAGS).map(
         ([k, d]) => html`<label class="chip"><input type="checkbox" class="checkbox" name="tags" value="${k}" ${chk(p?.tags.includes(k))} /> ${d.label}</label>`,
       )}</div></div>
-    </div>
+    </div></fieldset>
     <p class="field__error" data-slot="error"></p>
   </form>`;
+  let hold = null;
   const m = openModal({
     title: p ? `Edit ${fullName(p)}` : 'New patient',
     sub: p ? '' : 'Only message patients on WhatsApp after they opt in.',
     size: 'lg',
     body,
-    foot: html`<button type="button" class="btn" data-close>Cancel</button><button type="submit" form="patient-form" class="btn btn--primary">${icon('check', 16)} ${p ? 'Save changes' : 'Add patient'}</button>`,
+    foot: html`<button type="button" class="btn" data-close>${blocked ? 'Close' : 'Cancel'}</button>${
+      blocked?.canTakeOver ? html`<button type="button" class="btn btn--soft" data-action="lock-takeover">Take over</button>` : ''
+    }<button type="submit" form="patient-form" class="btn btn--primary" ${blocked ? 'disabled' : ''}>${icon('check', 16)} ${p ? 'Save changes' : 'Add patient'}</button>`,
+    onClose: () => hold?.release(),
     handlers: {
+      click: {
+        'lock-takeover': async () => {
+          await lockPatient(editId, true).catch(() => {}); // lost the race: reopening shows who has it
+          m.close();
+          newPatient(editId);
+        },
+      },
       submit: {
-        'patient-save': () => {
+        'patient-save': async () => {
           const F = form.elements;
           const first = F.first.value.trim();
           const last = F.last.value.trim();
@@ -332,6 +363,7 @@ export function newPatient(editId = null) {
             tags: [...form.querySelectorAll('input[name="tags"]:checked')].map((i) => i.value),
             allergies: F.allergies.value.split(',').map((x) => x.trim()).filter(Boolean),
           };
+          if (hold && !(await hold.check())) return; // taken over since the last heartbeat: the banner now says so
           const id = savePatient(data, editId);
           m.close();
           toast(editId ? 'Patient details saved' : `${first} ${last} added`);
@@ -342,6 +374,16 @@ export function newPatient(editId = null) {
   });
   const form = m.el.querySelector('#patient-form');
   const err = errorSetter(m);
+  if (LIVE && editId && !blocked) {
+    hold = holdPatientLock(m, editId, {
+      onLost: (info) => {
+        setHTML(m.el.querySelector('[data-slot="lock"]'), lockBanner(info));
+        form.querySelector('fieldset').disabled = true;
+        m.el.querySelector('button[form="patient-form"]').disabled = true;
+        m.el.querySelector('.modal__foot [data-close]').textContent = 'Close';
+      },
+    });
+  }
 }
 
 // ---- Patient picker / new message ----------------------------------------------------

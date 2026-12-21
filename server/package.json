@@ -1,0 +1,23 @@
+{
+  "name": "wpp-server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/index.js",
+    "migrate": "node --env-file-if-exists=.env src/migrate.js",
+    "import": "node --env-file-if-exists=.env src/import.js",
+    "check": "node --env-file-if-exists=.env src/selfcheck.js",
+    "set-password": "node --env-file-if-exists=.env src/set-password.js"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/rate-limit": "^10.3.0",
+    "argon2": "^0.45.3",
+    "fastify": "^5.12.9",
+    "pg": "^8.23.1"
+  }
+}

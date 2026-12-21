@@ -2,6 +2,8 @@
 import { seed, upgrade } from '../data/seed.js';
 import { addDays, startOfDay, DAY } from './format.js';
 import { deriveActivity } from './activity.js';
+import { LIVE } from '../config.js';
+import { snapshot, changes, saveChanges, loadAll } from './api.js';
 
 const KEY = 'wpp:data:v1';
 // Timestamp fields that move with the calendar when the app is opened on a later day.
@@ -10,6 +12,8 @@ const TS_KEYS = new Set(['at', 'start', 'scheduledAt', 'sentAt', 'createdAt', 'a
 let state = null;
 let saveTimer = 0;
 let saveFailed = false;
+let saved = null; // live: the records as the server last stored them
+let pushing = Promise.resolve();
 const subs = new Set();
 
 export function initStore() {
@@ -42,15 +46,66 @@ export function initStore() {
   document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flush());
 }
 
+/** Live mode: start from what the server sent. Nothing is kept in this browser. */
+export function initLive(data) {
+  const first = !state;
+  state = upgrade(data);
+  saved = snapshot(state);
+  // Send the last changes when the tab closes instead of waiting out the 300 ms.
+  if (first) window.addEventListener('pagehide', () => saveTimer && (clearTimeout(saveTimer), push()));
+}
+
 export const db = () => state;
+
+/** Live: send any waiting change now. Resolves when every save so far has finished (or failed). */
+export function settled() {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    push();
+  }
+  return pushing;
+}
+
+/** Live: take one record as the server holds it now, without sending it back. */
+export function adoptRecord(kind, rec) {
+  const i = state[kind].findIndex((x) => x.id === rec.id);
+  if (i < 0) state[kind].push(rec);
+  else state[kind][i] = rec;
+  saved[kind].set(rec.id, JSON.stringify(rec));
+  state.rev++;
+  subs.forEach((fn) => fn(state));
+}
 
 /** Mutate the state, then notify subscribers and persist (debounced). */
 export function update(mutate) {
   mutate(state);
   state.rev++;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(save, 300);
+  saveTimer = setTimeout(LIVE ? push : save, 300);
   subs.forEach((fn) => fn(state));
+}
+
+// Live: send what changed. Saves go one at a time, in order. A refused save puts the screens
+// back to what the server holds and says why (wpp:sync), so nothing looks saved that isn't.
+function push() {
+  saveTimer = 0;
+  pushing = pushing.then(async () => {
+    const next = snapshot(state);
+    const body = changes(saved, next, state);
+    if (!body) return;
+    try {
+      await saveChanges(body);
+      saved = next;
+    } catch (e) {
+      try {
+        initLive(await loadAll());
+        subs.forEach((fn) => fn(state));
+      } catch {
+        /* the server is down: keep the screen as it is; the message below says so */
+      }
+      window.dispatchEvent(new CustomEvent('wpp:sync', { detail: { message: e.message, status: e.status } }));
+    }
+  });
 }
 
 export function subscribe(fn) {
@@ -59,6 +114,7 @@ export function subscribe(fn) {
 }
 
 export function reset() {
+  if (LIVE) throw new Error('Reset is for the demo only.');
   state = upgrade(seed());
   state.activity = deriveActivity(state);
   state.rev = 1;
@@ -84,6 +140,7 @@ export function checkBackup(data) {
 
 /** Replace everything with a checked backup. */
 export function replaceAll(data) {
+  if (LIVE) throw new Error('Restoring a backup is for the demo only.');
   // Same as opening saved data on a later day: dates move with the calendar.
   const days = Math.round((startOfDay(Date.now()) - data.baseDay) / DAY);
   if (days) {

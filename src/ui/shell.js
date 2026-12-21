@@ -8,7 +8,8 @@ import { unreadTotal, me, staff, patient, hoursFor, apptsOn } from '../core/sele
 import { switchUser } from '../core/ops.js';
 import { toggleTheme, isDark } from '../core/prefs.js';
 import { avatar } from '../core/ui.js';
-import { BRAND } from '../config.js';
+import { BRAND, LIVE } from '../config.js';
+import { signOut } from '../core/api.js';
 import { openPopover } from './overlay.js';
 import { openPalette } from './palette.js';
 import { toast } from './toast.js';
@@ -64,7 +65,7 @@ export function renderShell(root) {
             <span class="dayline__end" data-slot="day-close"></span>
             <span class="dayline__wait" data-slot="day-wait" hidden></span>
           </a>
-          <span class="clock" data-slot="clockbox" title="Demo clock: the day starts at 10:30 and runs in real time"><span class="clock__dot"></span><span data-slot="clock"></span><span class="clock__tag">Demo</span></span>
+          <span class="clock" data-slot="clockbox" title="${LIVE ? 'Clinic time' : 'Demo clock: the day starts at 10:30 and runs in real time'}"><span class="clock__dot"></span><span data-slot="clock"></span>${LIVE ? '' : html`<span class="clock__tag">Demo</span>`}</span>
           <div class="topbar__global">
             <button type="button" class="btn btn--ghost btn--icon" data-action="theme-toggle" aria-label="Toggle dark mode" title="Toggle dark mode" data-slot="theme"></button>
             <button type="button" class="btn btn--ghost btn--icon" data-action="open-notifs" aria-label="Notifications" title="Notifications" data-slot="bell">${icon('bell', 19)}</button>
@@ -291,9 +292,32 @@ function openNewMenu(anchor) {
   );
 }
 
-// Demo only: there is no sign-in yet (B4), so staff can be switched here to see what each may do.
+// Live: who is signed in, and Sign out. Demo: switch staff to see what each may do.
 function openMeMenu(anchor) {
   const cur = me();
+  if (LIVE) {
+    return openPopover(
+      anchor,
+      html`<div class="menu" role="menu">
+        <div class="menu__title">${cur.name}<span class="me__role"> · ${cur.access}</span></div>
+        <button type="button" class="menu__item" role="menuitem" data-action="me-signout">${icon('door', 15)}<span class="grow">Sign out</span></button>
+      </div>`,
+      {
+        width: 260,
+        handlers: {
+          click: {
+            'me-signout': async () => {
+              try {
+                await signOut();
+              } finally {
+                location.reload();
+              }
+            },
+          },
+        },
+      },
+    );
+  }
   openPopover(
     anchor,
     html`<div class="menu" role="menu">

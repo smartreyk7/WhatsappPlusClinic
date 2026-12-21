@@ -13,6 +13,7 @@ import { prefs, setPrefs } from '../core/prefs.js';
 import { download, toCSV } from '../core/download.js';
 import { popIn, reduced } from '../core/anim.js';
 import { segBar, tip } from '../ui/charts.js';
+import { LIVE } from '../config.js';
 import { waMessage, waScreen } from '../ui/wa.js';
 import { setHeader } from '../ui/shell.js';
 import { toast } from '../ui/toast.js';
@@ -919,10 +920,10 @@ export default {
     // ---- Data ---------------------------------------------------------------------
     function dataSec() {
       const s = db();
-      const size = new Blob([JSON.stringify(s)]).size;
+      const size = LIVE ? 0 : new Blob([JSON.stringify(s)]).size;
       const quota = 5 * 1024 * 1024;
       const mb = (b) => `${(b / 1024 / 1024).toFixed(1)} MB`;
-      return html`${head('Data', 'Back up, export or start again with the information in this browser.')}
+      return html`${head('Data', LIVE ? "Back up or export your clinic's information." : 'Back up, export or start again with the information in this browser.')}
         <section class="card"><div class="card__body col" style="gap:14px">
           <div class="facts">${[
             ['Patients', num(s.patients.length)],
@@ -930,11 +931,11 @@ export default {
             ['Conversations', num(s.conversations.length)],
             ['Templates', num(s.templates.length)],
           ].map(([l, v]) => html`<div class="fact"><div class="fact__label">${l}</div><div class="fact__value tnum">${v}</div></div>`)}</div>
-          <div class="store-meter">
+          ${LIVE ? '' : html`<div class="store-meter">
             <div class="row"><span class="strong small grow">Stored in this browser</span><span class="small tnum"><b>${mb(size)}</b> <span class="muted">of about ${mb(quota)}</span></span></div>
             <span class="rtrack"><i style="width:${Math.min(100, (size / quota) * 100).toFixed(1)}%;--c:${size / quota > 0.8 ? 'var(--red)' : 'var(--primary)'}"></i></span>
             <p class="small muted">Nothing here leaves this device until the app is connected to a secure server.</p>
-          </div>
+          </div>`}
         </div></section>
         <section class="card">
           <header class="card__head"><span class="card__icon">${icon('download', 16)}</span><h2 class="card__title grow">Export</h2></header>
@@ -942,7 +943,7 @@ export default {
           <div class="setting"><div class="setting__text"><div class="setting__title">Patients</div><div class="setting__desc">${num(s.patients.length)} patients with contact details, tags and WhatsApp consent, for a spreadsheet.</div></div><button type="button" class="btn" data-action="set-export-patients">${icon('download', 15)} Export CSV</button></div>
           <div class="setting"><div class="setting__text"><div class="setting__title">Appointments</div><div class="setting__desc">${num(s.appointments.length)} visits with clinician, status and reminder state, for a spreadsheet.</div></div><button type="button" class="btn" data-action="set-export-appts">${icon('download', 15)} Export CSV</button></div>
         </section>
-        <section class="card">
+        ${LIVE ? '' : html`<section class="card">
           <header class="card__head"><span class="card__icon">${icon('upload', 16)}</span><h2 class="card__title grow">Restore</h2></header>
           <div class="setting"><div class="setting__text"><div class="setting__title">Restore from a backup</div><div class="setting__desc">Replaces what is in this browser with a backup file downloaded above. You'll be asked first.</div></div>
             <label class="btn">${icon('upload', 15)} Choose file<input type="file" class="sr-only" accept="application/json,.json" data-change="set-restore" /></label>
@@ -950,7 +951,7 @@ export default {
         </section>
         <section class="card danger-zone">
           <div class="setting"><div class="setting__text"><div class="setting__title">Reset demo data</div><div class="setting__desc">Every patient, appointment, conversation and setting goes back to fresh sample data. Appearance is kept. This can't be undone.</div></div><button type="button" class="btn btn--danger-solid" data-action="set-reset">${icon('refresh', 15)} Reset data</button></div>
-        </section>`;
+        </section>`}`;
     }
 
     function exportAppointments() {

@@ -1,4 +1,4 @@
-import { DEMO_DAY_START } from '../config.js';
+import { DEMO_DAY_START, LIVE } from '../config.js';
 
 // Demo clock: starts at DEMO_DAY_START on the first open of each calendar day and then
 // runs in real time. The offset is remembered, so a reload the same day carries on from
@@ -13,6 +13,7 @@ const today = () => {
 };
 
 export function initClock() {
+  if (LIVE) return; // live mode runs on the real time
   const day = today();
   try {
     const saved = JSON.parse(localStorage.getItem(KEY));
