@@ -374,6 +374,26 @@ try {
     assert.equal(res.statusCode, 400);
     assert.equal(res.json().message, 'That time has already passed. Pick a later one.');
   });
+
+  await check('moved or resized visits are checked', async () => {
+    const [mover, blocker] = [visit(mon + clock(15)), visit(mon + clock(16))];
+    assert.equal((await book(mover)).statusCode, 200);
+    assert.equal((await book(blocker)).statusCode, 200);
+    const off = state.clinicians[1]; // no Mondays
+    await inClinic(pool, a.clinicId, (db) => db.query("UPDATE clinicians SET days = '{2,3,4,5}' WHERE id = $1", [off.id]));
+    const refused = async (p, status, message) => {
+      const res = await patchVisit(mover.id, p);
+      assert.equal(res.statusCode, status, message);
+      assert.equal(res.json().message, message);
+    };
+    await refused({ start: sun + clock(10) }, 400, 'The clinic is closed on Sundays.');
+    await refused({ dur: 600 }, 400, 'The clinic closes at 18:00 (clinic time).');
+    await refused({ clinicianId: off.id }, 400, `${off.name} doesn't work on Mondays.`);
+    await refused({ start: mon + clock(16, 15) }, 409, taken);
+    const kept = await inClinic(pool, a.clinicId, async (db) => (await db.query('SELECT start_at, dur_mins, clinician_id FROM appointments WHERE id = $1', [mover.id])).rows[0]);
+    assert.deepEqual([kept.start_at.getTime(), kept.dur_mins, kept.clinician_id], [mover.start, 30, doc.id], 'a refused change saves nothing');
+    assert.equal((await patchVisit(mover.id, { start: mon + clock(15, 30), dur: 20 })).statusCode, 200, 'a move inside the hours is saved');
+  });
   await app.close();
 
   console.log(JSON.stringify({ ok: true, passed: results, imported: a.counts }));
